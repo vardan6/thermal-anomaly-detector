@@ -19,6 +19,10 @@ DEFAULT_CONFIG_PATH = _PACKAGE_DIR / "config.json"
 SCHEMA_PATH = _PACKAGE_DIR / "config.schema.json"
 
 
+class ConfigError(Exception):
+    """Raised for any config load or validation failure (clean user-facing message)."""
+
+
 def _read_structured(path: Path) -> dict[str, Any]:
     """Parse JSON or YAML by suffix (both yield the same object model)."""
     text = path.read_text(encoding="utf-8")
@@ -49,8 +53,19 @@ def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
 def load_config(user_config: Path | None = None) -> dict[str, Any]:
     """Return the effective config: bundled defaults with an optional user
     config merged over them, validated against the JSON Schema."""
-    config = _read_structured(DEFAULT_CONFIG_PATH)
-    if user_config is not None:
-        config = _merge(config, _read_structured(Path(user_config)))
-    jsonschema.validate(instance=config, schema=load_schema())
+    try:
+        config = _read_structured(DEFAULT_CONFIG_PATH)
+        if user_config is not None:
+            try:
+                over = _read_structured(Path(user_config))
+            except FileNotFoundError:
+                raise ConfigError(f"Config file not found: {user_config}") from None
+            except (json.JSONDecodeError, ValueError) as exc:
+                raise ConfigError(f"Config parse error in {user_config}: {exc}") from exc
+            except yaml.YAMLError as exc:
+                raise ConfigError(f"Config YAML error in {user_config}: {exc}") from exc
+            config = _merge(config, over)
+        jsonschema.validate(instance=config, schema=load_schema())
+    except jsonschema.ValidationError as exc:
+        raise ConfigError(f"Config schema error: {exc.message}") from exc
     return config

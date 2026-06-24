@@ -33,6 +33,8 @@
   details summary { cursor: pointer; font-weight: 600; }
   .empty { color: #888; font-style: italic; }
   .card img { cursor: zoom-in; }
+  .frame-cell.has-img { color: #4a90d9; cursor: zoom-in; text-decoration: underline dotted; }
+  .frame-cell.has-img:hover { color: #2266bb; }
   /* lightbox */
   #lb { display: none; position: fixed; inset: 0; background: #000c; z-index: 9999;
         align-items: center; justify-content: center; flex-direction: column; }
@@ -115,13 +117,13 @@
   <div class="tablewrap">
     <table id="dets">
       <thead><tr>
-        <th>frame</th><th>module</th><th>severity</th><th data-type="num">score</th>
+        <th>frame</th><th>module</th><th>severity</th><th data-type="num" data-dir="desc">score ↓</th>
         <th>extent</th><th>maps_to</th><th>rgb_tag</th><th data-type="num">area_px</th>
       </tr></thead>
       <tbody>
       {% for d in detections %}
         <tr>
-          <td>{{ d.frame_id }}</td>
+          <td class="frame-cell" data-fid="{{ d.frame_id }}">{{ d.frame_id }}</td>
           <td>{{ d.module_id }}</td>
           <td><span class="badge b-{{ d.severity_bucket }}">{{ d.severity_bucket }}</span></td>
           <td>{{ d.severity_score }}</td>
@@ -195,6 +197,22 @@ lbToggle.addEventListener('click', () => {
 
 document.querySelectorAll('.card img[data-full]').forEach(img => {
   img.addEventListener('click', () => openLb(img.dataset.full, img.dataset.rgb));
+});
+
+// Frame-image map: frame_id → {thermal, rgb} — built from sample cards only.
+const frameImg = {
+  {% for c in cards %}{% if c.detection_overlay_png %}
+  {{ c.frame_id | tojson }}: { thermal: {{ c.detection_overlay_png | tojson }}, rgb: {{ (c.rgb_path or '') | tojson }} },
+  {% endif %}{% endfor %}
+};
+
+// Wire frame cells in the detections table.
+document.querySelectorAll('.frame-cell').forEach(cell => {
+  const entry = frameImg[cell.dataset.fid];
+  if (entry) {
+    cell.classList.add('has-img');
+    cell.addEventListener('click', () => openLb(entry.thermal, entry.rgb));
+  }
 });
 document.getElementById('lb-close').addEventListener('click', closeLb);
 lb.addEventListener('click', e => { if (e.target === lb) closeLb(); });

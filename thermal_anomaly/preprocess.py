@@ -69,7 +69,11 @@ class PreprocessedFrame:
 def _decode_gray(path: Path) -> np.ndarray:
     """Decode a frame to a single-channel float32 array (channelize)."""
     # imdecode from bytes keeps us off OS-specific path handling (ADR-0007).
-    data = np.frombuffer(path.read_bytes(), dtype=np.uint8)
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise FrameDecodeError(f"Could not read frame: {path}") from exc
+    data = np.frombuffer(raw, dtype=np.uint8)
     img = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
     if img is None:
         raise FrameDecodeError(f"Could not decode frame: {path}")
@@ -140,11 +144,12 @@ def _robust_normalize(clipped: np.ndarray, valid: np.ndarray, mad_scale: float) 
 
 
 def _denoise(signal: np.ndarray, cfg: dict[str, Any]) -> np.ndarray:
-    """Edge-preserving denoise so faint patches survive (bilateral on float32)."""
+    """Edge-preserving denoise so faint patches survive (bilateral on float32).
+    sigma_color_norm is in the units of the MAD-normalized signal (≈±0.67 per MAD)."""
     return cv2.bilateralFilter(
         signal.astype(np.float32),
         d=int(cfg["diameter"]),
-        sigmaColor=float(cfg["sigma_color"]),
+        sigmaColor=float(cfg["sigma_color_norm"]),
         sigmaSpace=float(cfg["sigma_space"]),
     )
 
@@ -169,8 +174,12 @@ def _clahe(signal: np.ndarray, valid: np.ndarray, cfg: dict[str, Any]) -> np.nda
 
 def _cache_key(frame: ThermalFrame, cfg: dict[str, Any]) -> str:
     """``hash(source bytes + preprocess-config + code-version)`` (design §1)."""
+    try:
+        source_bytes = frame.thermal_path.read_bytes()
+    except OSError as exc:
+        raise FrameDecodeError(f"Could not read frame: {frame.thermal_path}") from exc
     h = hashlib.sha256()
-    h.update(frame.thermal_path.read_bytes())
+    h.update(source_bytes)
     h.update(json.dumps(cfg, sort_keys=True).encode("utf-8"))
     h.update(__version__.encode("utf-8"))
     return h.hexdigest()

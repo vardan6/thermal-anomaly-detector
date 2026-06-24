@@ -95,3 +95,18 @@ def test_undecodable_frame_raises(tmp_path):
     frame = ThermalFrame(frame_id="t/bad", thermal_path=bad, rgb_path=None)
     with pytest.raises(FrameDecodeError):
         preprocess_frame(frame, config)
+
+
+def test_missing_frame_raises_decode_error(tmp_path):
+    """A frame whose file does not exist must raise FrameDecodeError, not OSError.
+    This exercises the OSError→FrameDecodeError conversion in _decode_gray (no cache)
+    and in _cache_key (with cache_dir), ensuring ADR-0002 log-and-skip is honoured."""
+    config = load_config()
+    missing = tmp_path / "never_written.png"
+    frame = ThermalFrame(frame_id="t/missing", thermal_path=missing, rgb_path=None)
+
+    with pytest.raises(FrameDecodeError):
+        preprocess_frame(frame, config)
+
+    with pytest.raises(FrameDecodeError):
+        preprocess_frame(frame, config, tmp_path / "cache")

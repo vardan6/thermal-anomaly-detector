@@ -32,7 +32,7 @@ from .characterize import (
     severity_cut_points,
 )
 from . import report
-from .config import load_config
+from .config import ConfigError, load_config
 from .loader import ThermalFrame, ThermalSource
 from .preprocess import FrameDecodeError, PreprocessedFrame, preprocess_frame
 from .profiler import profile_frame
@@ -322,7 +322,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except NotADirectoryError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
