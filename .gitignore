@@ -1,0 +1,34 @@
+input/
+docs/archive/
+docs/init-research/
+AGENTS.md
+CLAUDE.md
+skills/
+hooks/
+.agents/
+.codex/
+.claude/
+activeContext.md
+roadmap.md
+progress.md
+
+# Python / uv / build
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Run artifacts
+outputs/
+
+# docs/requirements/
+# docs/design/
+# docs/adr/

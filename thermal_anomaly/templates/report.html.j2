@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thermal Anomaly Report — {{ manifest.run_id }}</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 1.5rem; line-height: 1.45; }
+  h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.1rem; margin: 1.75rem 0 .6rem; border-bottom: 1px solid #8884; padding-bottom: .2rem; }
+  .meta { color: #888; font-size: .85rem; margin-bottom: 1rem; }
+  .counts { display: flex; flex-wrap: wrap; gap: .6rem; }
+  .stat { background: #8881; border-radius: 8px; padding: .5rem .8rem; min-width: 6rem; }
+  .stat .n { font-size: 1.3rem; font-weight: 600; display: block; }
+  .stat .l { font-size: .75rem; color: #888; text-transform: uppercase; letter-spacing: .03em; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem; }
+  .card { border: 1px solid #8884; border-radius: 10px; overflow: hidden; }
+  .card img { width: 100%; display: block; background: #0002; }
+  .card .body { padding: .5rem .7rem; font-size: .82rem; }
+  .card .fid { font-weight: 600; word-break: break-all; }
+  table { border-collapse: collapse; width: 100%; font-size: .82rem; }
+  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #8883; }
+  th { cursor: pointer; user-select: none; position: sticky; top: 0; background: Canvas; }
+  th:hover { color: #4a90d9; }
+  .tablewrap { max-height: 60vh; overflow: auto; border: 1px solid #8884; border-radius: 8px; }
+  .badge { padding: .05rem .45rem; border-radius: 999px; font-size: .72rem; font-weight: 600; }
+  .g-good, .b-low { background: #2e7d3233; color: #2e7d32; }
+  .g-fair, .b-med { background: #f9a82533; color: #b8860b; }
+  .g-poor, .b-high { background: #c6282833; color: #c62828; }
+  .warns { font-size: .82rem; }
+  .warns li { margin-bottom: .2rem; }
+  details summary { cursor: pointer; font-weight: 600; }
+  .empty { color: #888; font-style: italic; }
+  .card img { cursor: zoom-in; }
+  /* lightbox */
+  #lb { display: none; position: fixed; inset: 0; background: #000c; z-index: 9999;
+        align-items: center; justify-content: center; flex-direction: column; }
+  #lb.open { display: flex; }
+  #lb img { max-width: 92vw; max-height: 82vh; border-radius: 6px; box-shadow: 0 4px 32px #0008; }
+  #lb-bar { display: flex; gap: .8rem; margin-top: .75rem; align-items: center; }
+  #lb-bar a { color: #fff; background: #fff2; border: 1px solid #fff4; border-radius: 6px;
+               padding: .3rem .8rem; font-size: .82rem; text-decoration: none; }
+  #lb-bar a:hover { background: #fff3; }
+  #lb-close { font-size: 1.6rem; line-height: 1; background: none; border: none;
+               color: #fff; cursor: pointer; padding: .1rem .4rem; }
+  #lb-toggle { color: #fff; background: #fff2; border: 1px solid #fff4; border-radius: 6px;
+                padding: .3rem .8rem; font-size: .82rem; cursor: pointer; }
+  #lb-toggle:hover { background: #fff3; }
+</style>
+</head>
+<body>
+<!-- lightbox overlay -->
+<div id="lb" role="dialog" aria-modal="true" aria-label="Image viewer">
+  <img id="lb-img" src="" alt="">
+  <div id="lb-bar">
+    <button id="lb-toggle" style="display:none">Show RGB</button>
+    <a id="lb-newtab" href="" target="_blank" rel="noopener">Open in new tab ↗</a>
+    <button id="lb-close" aria-label="Close">✕</button>
+  </div>
+</div>
+
+  <h1>Thermal Anomaly Report</h1>
+  <div class="meta">
+    {{ manifest.run_id }} · tool {{ manifest.tool_version }} ·
+    schema v{{ manifest.schema_version }} · {{ manifest.created_utc }}<br>
+    input: <code>{{ manifest.input_dir }}</code>
+  </div>
+
+  <h2>Run summary</h2>
+  <div class="counts">
+    {% for label, key in [
+        ("Frames", "frames"), ("RGB paired", "rgb_paired"),
+        ("Skipped", "skipped"), ("Degraded seg", "degraded_segmentation"),
+        ("Detections", "detections"), ("Frames w/ det.", "frames_with_detections")] %}
+    <div class="stat"><span class="n">{{ counts.get(key, 0) }}</span><span class="l">{{ label }}</span></div>
+    {% endfor %}
+  </div>
+
+  <h2>Quality &amp; warnings ({{ warnings | length }})</h2>
+  {% if warnings %}
+  <ul class="warns">
+    {% for w in warnings %}
+    <li>
+      <span class="badge g-{{ w.grade | default('poor') }}">{{ w.stage }}</span>
+      <code>{{ w.frame_id }}</code> — {{ w.message }}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">No warnings.</p>
+  {% endif %}
+
+  <h2>Sample frames ({{ cards | length }})</h2>
+  {% if cards %}
+  <div class="cards">
+    {% for c in cards %}
+    <div class="card">
+      {% if c.detection_overlay_png %}<img src="{{ c.detection_overlay_png }}" alt="detections {{ c.frame_id }}" loading="lazy" data-full="{{ c.detection_overlay_png }}"{% if c.rgb_path %} data-rgb="{{ c.rgb_path }}"{% endif %}>{% endif %}
+      <div class="body">
+        <div class="fid">{{ c.frame_id }}</div>
+        {{ c.detection_count }} detection(s) · top severity {{ c.top_severity }}
+        {% if c.profile %}<br>quality:
+          <span class="badge g-{{ c.profile.worst_grade }}">{{ c.profile.worst_grade }}</span>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">No sample overlays were written (output.sample_count = 0).</p>
+  {% endif %}
+
+  <h2>Detections ({{ detections | length }})</h2>
+  {% if detections %}
+  <div class="tablewrap">
+    <table id="dets">
+      <thead><tr>
+        <th>frame</th><th>module</th><th>severity</th><th data-type="num">score</th>
+        <th>extent</th><th>maps_to</th><th>rgb_tag</th><th data-type="num">area_px</th>
+      </tr></thead>
+      <tbody>
+      {% for d in detections %}
+        <tr>
+          <td>{{ d.frame_id }}</td>
+          <td>{{ d.module_id }}</td>
+          <td><span class="badge b-{{ d.severity_bucket }}">{{ d.severity_bucket }}</span></td>
+          <td>{{ d.severity_score }}</td>
+          <td>{{ d.extent }}</td>
+          <td>{{ d.maps_to }}</td>
+          <td>{{ d.rgb_tag }}</td>
+          <td>{{ d.area_px }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No detections.</p>
+  {% endif %}
+
+<script>
+// Sortable detection table.
+document.querySelectorAll('#dets th').forEach((th, col) => {
+  th.addEventListener('click', () => {
+    const tbody = th.closest('table').tBodies[0];
+    const numeric = th.dataset.type === 'num';
+    const dir = th.dataset.dir === 'asc' ? -1 : 1;
+    th.dataset.dir = dir === 1 ? 'asc' : 'desc';
+    const rows = [...tbody.rows];
+    rows.sort((a, b) => {
+      const x = a.cells[col].innerText, y = b.cells[col].innerText;
+      return (numeric ? (parseFloat(x) || 0) - (parseFloat(y) || 0)
+                      : x.localeCompare(y)) * dir;
+    });
+    rows.forEach(r => tbody.appendChild(r));
+  });
+});
+
+// Lightbox.
+const lb = document.getElementById('lb');
+const lbImg = document.getElementById('lb-img');
+const lbTab = document.getElementById('lb-newtab');
+const lbToggle = document.getElementById('lb-toggle');
+
+let lbThermal = '', lbRgb = '', lbShowingRgb = false;
+
+function openLb(thermal, rgb) {
+  lbThermal = thermal;
+  lbRgb = rgb || '';
+  lbShowingRgb = false;
+  lbImg.src = thermal;
+  lbTab.href = thermal;
+  if (lbRgb) {
+    lbToggle.textContent = 'Show RGB';
+    lbToggle.style.display = '';
+  } else {
+    lbToggle.style.display = 'none';
+  }
+  lb.classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+function closeLb() {
+  lb.classList.remove('open');
+  lbImg.src = '';
+  document.body.style.overflow = '';
+}
+
+lbToggle.addEventListener('click', () => {
+  lbShowingRgb = !lbShowingRgb;
+  const src = lbShowingRgb ? lbRgb : lbThermal;
+  lbImg.src = src;
+  lbTab.href = src;
+  lbToggle.textContent = lbShowingRgb ? 'Show thermal' : 'Show RGB';
+});
+
+document.querySelectorAll('.card img[data-full]').forEach(img => {
+  img.addEventListener('click', () => openLb(img.dataset.full, img.dataset.rgb));
+});
+document.getElementById('lb-close').addEventListener('click', closeLb);
+lb.addEventListener('click', e => { if (e.target === lb) closeLb(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLb(); });
+</script>
+</body>
+</html>

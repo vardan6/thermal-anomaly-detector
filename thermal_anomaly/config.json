@@ -1,0 +1,99 @@
+{
+  "loader": {
+    "thermal_extensions": [".png"],
+    "rgb_extensions": [".jpg", ".jpeg"],
+    "rgb_dir_names": ["rgb", "visible", "rgb_images"]
+  },
+  "preprocess": {
+    "polarity": "white_hot",
+    "border_fraction": 0.02,
+    "overlay_saturation_low": 1.0,
+    "overlay_saturation_high": 254.0,
+    "clip_percentiles": [1.0, 99.0],
+    "mad_scale": 1.4826,
+    "denoise": {
+      "diameter": 5,
+      "sigma_color": 25.0,
+      "sigma_space": 5.0
+    },
+    "clahe": {
+      "clip_limit": 2.0,
+      "tile_grid": [8, 8]
+    }
+  },
+  "segment": {
+    "backends": ["intensity_band", "geometric"],
+    "min_confidence": 0.3,
+    "module_aspect_max": 6.0,
+    "intensity_band": {
+      "morph_kernel": 5,
+      "min_module_area_frac": 0.002,
+      "max_module_area_frac": 0.6
+    },
+    "geometric": {
+      "canny_low": 50,
+      "canny_high": 150,
+      "morph_kernel": 5
+    }
+  },
+  "score": {
+    "signal": "faithful",
+    "fuse_channels": ["zscore", "white_tophat"],
+    "zscore": {
+      "z_thresh": 3.5
+    },
+    "white_tophat": {
+      "kernel": 9,
+      "thresh": 0.18
+    },
+    "min_candidate_area_frac": 0.00003,
+    "max_candidate_area_frac": 0.25
+  },
+  "characterize": {
+    "extent": {
+      "hotspot_max_frac": 0.02,
+      "diffuse_max_frac": 0.25,
+      "band_aspect_min": 3.0,
+      "degraded_hotspot_max_frac": 0.0005,
+      "degraded_region_max_frac": 0.01
+    },
+    "severity": {
+      "intensity_weight": 1.0,
+      "extent_weight": 0.25,
+      "percentiles": [50, 80],
+      "cut_points": null
+    },
+    "maps_to": {
+      "hot-spot": "Single hotspot (IEC: cell hotspot)",
+      "diffuse-patch": "Diffuse warm patch (IEC: cell / PID)",
+      "partial-band": "Partial bypass band (IEC: substring / bypass diode)",
+      "module-wide": "Module-wide warming (IEC: module / connection)",
+      "region": "Warm region (degraded taxonomy)",
+      "large-region": "Large warm region (degraded taxonomy)"
+    }
+  },
+  "profile": {
+    "saturation_level": 254,
+    "min_dimension": 64,
+    "sharpness": {
+      "fair": 60.0,
+      "poor": 20.0
+    },
+    "saturation": {
+      "fair": 0.05,
+      "poor": 0.15
+    },
+    "contrast": {
+      "fair": 20.0,
+      "poor": 8.0
+    }
+  },
+  "output": {
+    "dir": "outputs",
+    "manifest_name": "run.json",
+    "cache_dir": "outputs/cache",
+    "sample_count": 6,
+    "report_name": "report.html",
+    "csv_name": "detections.csv"
+  }
+}

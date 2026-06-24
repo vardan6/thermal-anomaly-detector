@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thermal-anomaly-detector/config.schema.json",
+  "title": "Thermal Anomaly Detector configuration",
+  "description": "Single source of truth for run configuration. Validates configs, documents parameters, and (future) generates the web column-board form. Every code parameter has a default here (no magic literals).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["loader", "preprocess", "segment", "score", "characterize", "profile", "output"],
+  "properties": {
+    "loader": {
+      "type": "object",
+      "description": "Frame discovery and thermal/RGB pairing.",
+      "additionalProperties": false,
+      "required": ["thermal_extensions", "rgb_extensions", "rgb_dir_names"],
+      "properties": {
+        "thermal_extensions": {
+          "type": "array",
+          "description": "Lowercase file suffixes treated as thermal frames (recursive autodiscovery).",
+          "items": {"type": "string", "pattern": "^\\."},
+          "minItems": 1
+        },
+        "rgb_extensions": {
+          "type": "array",
+          "description": "Lowercase file suffixes treated as candidate paired RGB images.",
+          "items": {"type": "string", "pattern": "^\\."},
+          "minItems": 1
+        },
+        "rgb_dir_names": {
+          "type": "array",
+          "description": "Directory names (lowercase) preferred when resolving an RGB pair for a thermal frame.",
+          "items": {"type": "string"}
+        }
+      }
+    },
+    "preprocess": {
+      "type": "object",
+      "description": "Fixed, all-on preprocess chain (design §1, ADR-0003). Params are config-driven or derived from per-image robust stats.",
+      "additionalProperties": false,
+      "required": ["polarity", "border_fraction", "overlay_saturation_low", "overlay_saturation_high", "clip_percentiles", "mad_scale", "denoise", "clahe"],
+      "properties": {
+        "polarity": {
+          "type": "string",
+          "enum": ["auto", "white_hot", "black_hot"],
+          "description": "Source polarity. Default 'white_hot' matches this corpus (ADR-0003: hot = bright). 'auto' resolves from distribution skew, but skew tracks scene content (a mostly-warm frame is left-skewed) rather than the camera setting, so it is heuristic only. The chain always emits a white-hot signal."
+        },
+        "border_fraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.49,
+          "description": "Fraction of each edge masked as non-panel (camera framing / burned-in scale bars)."
+        },
+        "overlay_saturation_low": {
+          "type": "number",
+          "description": "Pixels at or below this 8-bit value are treated as burned-in overlay and masked invalid."
+        },
+        "overlay_saturation_high": {
+          "type": "number",
+          "description": "Pixels at or above this 8-bit value are treated as burned-in overlay and masked invalid."
+        },
+        "clip_percentiles": {
+          "type": "array",
+          "description": "[low, high] percentiles for robust clipping, computed over valid pixels per image.",
+          "items": {"type": "number", "minimum": 0, "maximum": 100},
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "mad_scale": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Scale applied to the median absolute deviation (1.4826 ≈ Gaussian sigma)."
+        },
+        "denoise": {
+          "type": "object",
+          "description": "Edge-preserving bilateral denoise so faint patches survive.",
+          "additionalProperties": false,
+          "required": ["diameter", "sigma_color", "sigma_space"],
+          "properties": {
+            "diameter": {"type": "integer", "minimum": 1, "description": "Neighbourhood diameter (cv2.bilateralFilter d)."},
+            "sigma_color": {"type": "number", "exclusiveMinimum": 0, "description": "Filter sigma in intensity space."},
+            "sigma_space": {"type": "number", "exclusiveMinimum": 0, "description": "Filter sigma in coordinate space."}
+          }
+        },
+        "clahe": {
+          "type": "object",
+          "description": "CLAHE-enhanced parallel layer that surfaces faint diffuse patches (ADR-0003).",
+          "additionalProperties": false,
+          "required": ["clip_limit", "tile_grid"],
+          "properties": {
+            "clip_limit": {"type": "number", "exclusiveMinimum": 0, "description": "CLAHE contrast clip limit."},
+            "tile_grid": {
+              "type": "array",
+              "description": "CLAHE tile grid [rows, cols].",
+              "items": {"type": "integer", "minimum": 1},
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        }
+      }
+    },
+    "segment": {
+      "type": "object",
+      "description": "Classical PanelSegmenter with degraded full-frame fallback (design §1, ADR-0002).",
+      "additionalProperties": false,
+      "required": ["backends", "min_confidence", "module_aspect_max", "intensity_band", "geometric"],
+      "properties": {
+        "backends": {
+          "type": "array",
+          "description": "Ordered classical backends OR-fused into the panel mask.",
+          "items": {"type": "string", "enum": ["intensity_band", "geometric"]},
+          "minItems": 1
+        },
+        "min_confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Panel-coverage confidence below which the frame drops to degraded full-frame mode."
+        },
+        "module_aspect_max": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Maximum long/short side ratio for an accepted module region."
+        },
+        "intensity_band": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["morph_kernel", "min_module_area_frac", "max_module_area_frac"],
+          "properties": {
+            "morph_kernel": {"type": "integer", "minimum": 1, "description": "Morphology kernel size (px)."},
+            "min_module_area_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Min module area as a fraction of frame area."},
+            "max_module_area_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Max module area as a fraction of frame area."}
+          }
+        },
+        "geometric": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["canny_low", "canny_high", "morph_kernel"],
+          "properties": {
+            "canny_low": {"type": "integer", "minimum": 0, "description": "Canny lower hysteresis threshold."},
+            "canny_high": {"type": "integer", "minimum": 0, "description": "Canny upper hysteresis threshold."},
+            "morph_kernel": {"type": "integer", "minimum": 1, "description": "Morphology kernel size (px)."}
+          }
+        }
+      }
+    },
+    "score": {
+      "type": "object",
+      "description": "Default hot ensemble scorer, panel-gated (design §1, ADR-0003/0004). Channels are computed local-relative over module context and OR-fused; per-channel scores are recorded on every candidate.",
+      "additionalProperties": false,
+      "required": ["signal", "fuse_channels", "zscore", "white_tophat", "min_candidate_area_frac", "max_candidate_area_frac"],
+      "properties": {
+        "signal": {
+          "type": "string",
+          "enum": ["faithful", "clahe"],
+          "description": "Preprocess signal that drives the z-score / Otsu channels. Default 'faithful' (robust median/MAD units, ADR-0003)."
+        },
+        "fuse_channels": {
+          "type": "array",
+          "description": "Channels OR-fused into the candidate mask. 'otsu' is always computed and recorded but unreliable at this contrast, so it is omitted from the default fusion (ADR-0003).",
+          "items": {"type": "string", "enum": ["zscore", "white_tophat", "otsu"]},
+          "minItems": 1
+        },
+        "zscore": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["z_thresh"],
+          "properties": {
+            "z_thresh": {"type": "number", "exclusiveMinimum": 0, "description": "Upper-tail local z-score (per-module median/MAD) above which a pixel is hot."}
+          }
+        },
+        "white_tophat": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kernel", "thresh"],
+          "properties": {
+            "kernel": {"type": "integer", "minimum": 1, "description": "White top-hat structuring-element size (px); bright spots smaller than this survive."},
+            "thresh": {"type": "number", "minimum": 0, "maximum": 1, "description": "Top-hat response on the CLAHE layer [0,1] above which a pixel fires."}
+          }
+        },
+        "min_candidate_area_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Minimum candidate area as a fraction of frame area (drops single-pixel noise)."},
+        "max_candidate_area_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Maximum candidate area as a fraction of frame area (drops whole-panel blobs)."}
+      }
+    },
+    "characterize": {
+      "type": "object",
+      "description": "Attribute attachment, not hard classification (design §1, ADR-0001): extent bucket, severity, RGB tag, heuristic maps_to.",
+      "additionalProperties": false,
+      "required": ["extent", "severity", "maps_to"],
+      "properties": {
+        "extent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["hotspot_max_frac", "diffuse_max_frac", "band_aspect_min", "degraded_hotspot_max_frac", "degraded_region_max_frac"],
+          "properties": {
+            "hotspot_max_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Max candidate-area fraction of its module to read as a compact hot-spot."},
+            "diffuse_max_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Max module-area fraction for diffuse-patch / partial-band before it becomes module-wide."},
+            "band_aspect_min": {"type": "number", "exclusiveMinimum": 0, "description": "Long/short aspect ratio at or above which a sub-module candidate is a partial-band."},
+            "degraded_hotspot_max_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Degraded mode (no module mask): max frame-area fraction read as hot-spot."},
+            "degraded_region_max_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Degraded mode: max frame-area fraction read as region before large-region."}
+          }
+        },
+        "severity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["intensity_weight", "extent_weight", "percentiles"],
+          "properties": {
+            "intensity_weight": {"type": "number", "minimum": 0, "description": "Exponent on the intensity axis (peak local z); intensity-dominant per ADR-0001."},
+            "extent_weight": {"type": "number", "minimum": 0, "description": "Exponent on the extent axis (module-area fraction)."},
+            "percentiles": {
+              "type": "array",
+              "description": "[low|med, med|high] corpus percentile cut-points for severity bucketing.",
+              "items": {"type": "number", "minimum": 0, "maximum": 100},
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "cut_points": {
+              "type": ["array", "null"],
+              "description": "Optional absolute [low, high] severity cut-points overriding the corpus percentiles.",
+              "items": {"type": "number"},
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        "maps_to": {
+          "type": "object",
+          "description": "Extent-bucket → heuristic IEC/RaptorMaps label lookup (always flagged heuristic).",
+          "additionalProperties": {"type": "string"}
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "description": "No-reference IQA profiling (S7, design §profile). Advisory-only: grades each frame and emits structured warnings but never gates the pipeline.",
+      "additionalProperties": false,
+      "required": ["saturation_level", "min_dimension", "sharpness", "saturation", "contrast"],
+      "properties": {
+        "saturation_level": {"type": "integer", "minimum": 0, "maximum": 255, "description": "8-bit value at or above which a pixel counts as saturated/clipped."},
+        "min_dimension": {"type": "integer", "minimum": 1, "description": "Minimum short-side length (px); smaller frames are graded poor on size."},
+        "sharpness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fair", "poor"],
+          "description": "Variance-of-Laplacian floors (higher is sharper). Below 'poor' = poor, below 'fair' = fair.",
+          "properties": {
+            "fair": {"type": "number", "minimum": 0, "description": "Sharpness at/above this is good; below is at most fair."},
+            "poor": {"type": "number", "minimum": 0, "description": "Sharpness below this is poor (blurred) and raises a warning."}
+          }
+        },
+        "saturation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fair", "poor"],
+          "description": "Saturated-pixel-fraction ceilings (lower is better). Above 'poor' = poor, above 'fair' = fair.",
+          "properties": {
+            "fair": {"type": "number", "minimum": 0, "maximum": 1, "description": "Saturated fraction at/below this is good."},
+            "poor": {"type": "number", "minimum": 0, "maximum": 1, "description": "Saturated fraction above this is poor (clipped) and raises a warning."}
+          }
+        },
+        "contrast": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fair", "poor"],
+          "description": "Pixel std-dev floors (higher is better dynamic range). Below 'poor' = poor, below 'fair' = fair.",
+          "properties": {
+            "fair": {"type": "number", "minimum": 0, "description": "Contrast at/above this is good."},
+            "poor": {"type": "number", "minimum": 0, "description": "Contrast below this is poor (flat) and raises a warning."}
+          }
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "description": "Where run artifacts are written.",
+      "additionalProperties": false,
+      "required": ["dir", "manifest_name", "cache_dir", "sample_count", "report_name", "csv_name"],
+      "properties": {
+        "dir": {
+          "type": "string",
+          "description": "Default output directory (overridable with --out)."
+        },
+        "manifest_name": {
+          "type": "string",
+          "description": "Filename of the results manifest written under the output dir."
+        },
+        "cache_dir": {
+          "type": "string",
+          "description": "Keyed preprocess cache directory (hash of source + preprocess config + code version)."
+        },
+        "sample_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of leading frames for which debug signal/overlay PNGs are written."
+        },
+        "report_name": {
+          "type": "string",
+          "description": "Filename of the static self-contained HTML report written under the output dir."
+        },
+        "csv_name": {
+          "type": "string",
+          "description": "Filename of the per-detection CSV export written under the output dir."
+        }
+      }
+    }
+  }
+}
