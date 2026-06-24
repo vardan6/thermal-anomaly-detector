@@ -73,10 +73,10 @@
           "type": "object",
           "description": "Edge-preserving bilateral denoise so faint patches survive.",
           "additionalProperties": false,
-          "required": ["diameter", "sigma_color", "sigma_space"],
+          "required": ["diameter", "sigma_color_norm", "sigma_space"],
           "properties": {
             "diameter": {"type": "integer", "minimum": 1, "description": "Neighbourhood diameter (cv2.bilateralFilter d)."},
-            "sigma_color": {"type": "number", "exclusiveMinimum": 0, "description": "Filter sigma in intensity space."},
+            "sigma_color_norm": {"type": "number", "exclusiveMinimum": 0, "description": "Filter sigma in the MAD-normalized signal's units (≈0.67 per MAD); keep in the 0.5–3.0 range for edge-preserving behavior."},
             "sigma_space": {"type": "number", "exclusiveMinimum": 0, "description": "Filter sigma in coordinate space."}
           }
         },
@@ -273,7 +273,7 @@
       "type": "object",
       "description": "Where run artifacts are written.",
       "additionalProperties": false,
-      "required": ["dir", "manifest_name", "cache_dir", "sample_count", "report_name", "csv_name"],
+      "required": ["dir", "manifest_name", "cache_dir", "sample_count", "report_name", "csv_name", "detections_name"],
       "properties": {
         "dir": {
           "type": "string",
@@ -299,6 +299,10 @@
         "csv_name": {
           "type": "string",
           "description": "Filename of the per-detection CSV export written under the output dir."
+        },
+        "detections_name": {
+          "type": "string",
+          "description": "Filename of the per-detection JSON export written under the output dir."
         }
       }
     }

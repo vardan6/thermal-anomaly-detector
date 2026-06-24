@@ -6,7 +6,7 @@ from __future__ import annotations
 import csv
 
 from thermal_anomaly.config import load_config
-from thermal_anomaly.report import write_csv, write_html_report, write_outputs
+from thermal_anomaly.report import write_csv, write_detections_json, write_html_report, write_outputs
 
 
 def _detection(det_id: str, bucket: str, score: float) -> dict:
@@ -14,8 +14,8 @@ def _detection(det_id: str, bucket: str, score: float) -> dict:
         "detection_id": det_id,
         "frame_id": "t/0001",
         "module_id": "m000",
-        "bbox": [1, 2, 3, 4],
-        "norm_bbox": [0.01, 0.02, 0.03, 0.04],
+        "bbox_px": [1, 2, 3, 4],
+        "bbox_norm": [0.01, 0.02, 0.03, 0.04],
         "area_px": 12,
         "polarity": "hot",
         "extent": "hot-spot",
@@ -83,8 +83,21 @@ def test_write_csv_has_header_rows_and_flattened_columns(tmp_path):
     assert "severity_axes.intensity" in header
     assert "channel_scores.zscore" in header
     assert "channel_hits.white_tophat" in header
-    assert rows[0]["bbox"] == "1;2;3;4"  # list flattened, not python repr
+    assert rows[0]["bbox_px"] == "1;2;3;4"  # list flattened, not python repr
     assert rows[0]["severity_bucket"] == "high"
+
+
+def test_write_detections_json_is_list_with_all_records(tmp_path):
+    import json
+
+    path = write_detections_json(_manifest(), tmp_path, "detections.json")
+    data = json.loads(path.read_text(encoding="utf-8"))
+
+    assert isinstance(data, list)
+    assert len(data) == 2
+    assert data[0]["detection_id"] == "t__0001/m000/d00"
+    assert "bbox_px" in data[0]
+    assert "bbox_norm" in data[0]
 
 
 def test_write_html_report_is_self_contained_and_renders_data(tmp_path):
@@ -103,5 +116,6 @@ def test_write_outputs_uses_config_names(tmp_path):
     outputs = write_outputs(_manifest(), tmp_path, config)
 
     assert outputs["csv"].name == config["output"]["csv_name"]
+    assert outputs["detections_json"].name == config["output"]["detections_name"]
     assert outputs["report"].name == config["output"]["report_name"]
-    assert outputs["csv"].exists() and outputs["report"].exists()
+    assert outputs["csv"].exists() and outputs["detections_json"].exists() and outputs["report"].exists()

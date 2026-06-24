@@ -94,5 +94,5 @@ def test_record_is_json_serialisable_with_web_contract_fields():
     assert record["polarity"] == "hot"
     assert record["rgb_tag"] == "thermal_only"
     assert record["rgb_paired"] is True
-    assert len(record["norm_bbox"]) == 4
+    assert len(record["bbox_norm"]) == 4
     assert record["severity_bucket"] == "med"

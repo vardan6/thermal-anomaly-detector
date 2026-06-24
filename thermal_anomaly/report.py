@@ -10,6 +10,7 @@ sort JS) that links to the per-frame overlay PNGs by relative path (design
 from __future__ import annotations
 
 import csv
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -32,8 +33,8 @@ _CSV_BASE_COLUMNS = [
     "rgb_tag",
     "rgb_paired",
     "area_px",
-    "bbox",
-    "norm_bbox",
+    "bbox_px",
+    "bbox_norm",
     "low_confidence_taxonomy",
 ]
 
@@ -49,8 +50,8 @@ def _iter_detections(manifest: dict[str, Any]) -> list[dict[str, Any]]:
 def _flatten_detection(det: dict[str, Any]) -> dict[str, Any]:
     """One CSV row: base columns + flattened severity axes / channel maps."""
     row: dict[str, Any] = {col: det.get(col) for col in _CSV_BASE_COLUMNS}
-    row["bbox"] = ";".join(str(v) for v in det.get("bbox", []))
-    row["norm_bbox"] = ";".join(str(v) for v in det.get("norm_bbox", []))
+    row["bbox_px"] = ";".join(str(v) for v in det.get("bbox_px", []))
+    row["bbox_norm"] = ";".join(str(v) for v in det.get("bbox_norm", []))
     for axis, value in (det.get("severity_axes") or {}).items():
         row[f"severity_axes.{axis}"] = value
     for chan, value in (det.get("channel_scores") or {}).items():
@@ -117,6 +118,15 @@ def _frame_cards(manifest: dict[str, Any], out_dir: Path) -> list[dict[str, Any]
     return cards
 
 
+def write_detections_json(manifest: dict[str, Any], out_dir: Path, json_name: str) -> Path:
+    """Write per-detection JSON (flat list); returns its path."""
+    detections = _iter_detections(manifest)
+    path = out_dir / json_name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(detections, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
 def write_html_report(manifest: dict[str, Any], out_dir: Path, report_name: str) -> Path:
     """Render the static HTML report; returns its path."""
     env = Environment(
@@ -129,7 +139,11 @@ def write_html_report(manifest: dict[str, Any], out_dir: Path, report_name: str)
         counts=manifest.get("counts", {}),
         warnings=manifest.get("warnings", []),
         cards=_frame_cards(manifest, out_dir),
-        detections=_iter_detections(manifest),
+        detections=sorted(
+            _iter_detections(manifest),
+            key=lambda d: float(d.get("severity_score") or 0),
+            reverse=True,
+        ),
     )
     path = out_dir / report_name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,5 +158,6 @@ def write_outputs(
     out = config["output"]
     return {
         "csv": write_csv(manifest, out_dir, out["csv_name"]),
+        "detections_json": write_detections_json(manifest, out_dir, out["detections_name"]),
         "report": write_html_report(manifest, out_dir, out["report_name"]),
     }

@@ -23,5 +23,6 @@ choose an output directory with `--out`.
 
 ## Status
 
-Pipeline stages: load → profile → preprocess → segment → score → characterize →
-report. **Implemented: `load` + run scaffolding (S1).**
+Full pipeline implemented (Phase 1 complete): load → profile → preprocess →
+segment → score → characterize → report. Outputs: per-frame overlay PNGs,
+`detections.json`, `detections.csv`, `run.json` manifest, and `report.html`.

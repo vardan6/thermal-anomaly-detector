@@ -22,14 +22,17 @@
 - **Stable IDs**: `run_id`, `frame_id`, `module_id`, `detection_id`, `variant_id`.
 - **Preprocess cache key** = `hash(source + preprocess-config + code-version)` so
   config/code changes auto-invalidate.
-- **Per-detection record schema** (JSON/CSV, identical across variants):
-  `detection_id, frame_id, module_id, variant_id, bbox` (normalized),
-  `polarity` (=`hot`), `extent_bucket`, `severity_score` (continuous),
-  `severity_grade` (low/med/high), `severity_axes` {intensity, extent, persistence},
-  `channel_scores`, `rgb_tag` (thermal_only|visible_in_both), `maps_to`
-  (+`maps_to_heuristic: true`), `thumbnail`, `low_confidence_taxonomy?`.
-- **Results manifest** `run.json`: `run_id`, `status` (pending/running/done/failed),
-  `config_used`, `frames[]` → per-frame artifact paths (overlay, masks, detections),
+- **Per-detection record schema** (JSON written as `detections.json`, CSV as `detections.csv`):
+  `detection_id, frame_id, module_id, bbox_px` (pixel xywh),
+  `bbox_norm` (normalized xywh), `polarity` (=`hot`), `extent`,
+  `severity_score` (continuous), `severity_bucket` (low/med/high),
+  `severity_axes` {intensity, extent, persistence}, `channel_scores`,
+  `rgb_tag` (thermal_only|visible_in_both), `maps_to`
+  (+`maps_to_heuristic: true`), `low_confidence_taxonomy?`.
+  Deferred to Phase 2: `variant_id`, `thumbnail`.
+- **Results manifest** `run.json`: `run_id`, `schema_version` (int),
+  `status: "ok"` (lifecycle states pending/running/done/failed are Phase 2/web-app),
+  `config`, `frames[]` → per-frame artifact paths (overlay, masks, detections),
   counts, profiler grades/warnings.
 - **Capabilities manifest** (`--describe`): steps (columns) × methods × params ×
   defaults — the registry exports this; backs the column-board UI.

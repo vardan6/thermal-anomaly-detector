@@ -13,7 +13,7 @@
     "mad_scale": 1.4826,
     "denoise": {
       "diameter": 5,
-      "sigma_color": 25.0,
+      "sigma_color_norm": 1.5,
       "sigma_space": 5.0
     },
     "clahe": {
@@ -94,6 +94,7 @@
     "cache_dir": "outputs/cache",
     "sample_count": 6,
     "report_name": "report.html",
-    "csv_name": "detections.csv"
+    "csv_name": "detections.csv",
+    "detections_name": "detections.json"
   }
 }

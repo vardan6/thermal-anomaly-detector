@@ -42,8 +42,8 @@ class Detection:
     detection_id: str
     frame_id: str
     module_id: str
-    bbox: tuple[int, int, int, int]
-    norm_bbox: tuple[float, float, float, float]
+    bbox_px: tuple[int, int, int, int]
+    bbox_norm: tuple[float, float, float, float]
     area_px: int
     polarity: str
     extent: str
@@ -63,8 +63,8 @@ class Detection:
             "detection_id": self.detection_id,
             "frame_id": self.frame_id,
             "module_id": self.module_id,
-            "bbox": list(self.bbox),
-            "norm_bbox": [round(v, 5) for v in self.norm_bbox],
+            "bbox_px": list(self.bbox_px),
+            "bbox_norm": [round(v, 5) for v in self.bbox_norm],
             "area_px": self.area_px,
             "polarity": self.polarity,
             "extent": self.extent,
@@ -142,8 +142,8 @@ def characterize_frame(
                 detection_id=f"{safe_frame}/{cand.module_id}/d{index:02d}",
                 frame_id=scored.frame_id,
                 module_id=cand.module_id,
-                bbox=cand.bbox,
-                norm_bbox=(x / width, y / height, w / width, h / height),
+                bbox_px=cand.bbox,
+                bbox_norm=(x / width, y / height, w / width, h / height),
                 area_px=cand.area_px,
                 polarity=POLARITY,
                 extent=extent,

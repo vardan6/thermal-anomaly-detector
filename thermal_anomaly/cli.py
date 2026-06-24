@@ -96,7 +96,7 @@ def _write_debug_artifacts(
 
     detect = overlay.copy()
     for det in detections:  # red = hot candidates, on the panel-gated context
-        x, y, w, h = det.bbox
+        x, y, w, h = det.bbox_px
         cv2.rectangle(detect, (x, y), (x + w, y + h), (0, 0, 255), 1)
     _write_png(detect_path, detect)
 
@@ -277,6 +277,7 @@ def _run(args: argparse.Namespace) -> int:
     print(f"  debug artifacts for first {min(sample_count, counts['frames'])} frame(s) "
           f"under {out_dir / 'preprocess'} and {out_dir / 'segment'}")
     print(f"Wrote manifest: {manifest_path}")
+    print(f"Wrote detections JSON: {outputs['detections_json']}")
     print(f"Wrote detections CSV: {outputs['csv']}")
     print(f"Wrote HTML report: {outputs['report']}")
 
