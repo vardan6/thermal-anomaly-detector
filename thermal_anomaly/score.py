@@ -28,6 +28,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+from scipy.spatial.distance import cdist
 
 from .preprocess import PreprocessedFrame
 from .segment import Module, SegmentationResult
@@ -147,9 +148,75 @@ class OtsuScorer(Scorer):
         return hit, score
 
 
+class PatchCoreScorer(Scorer):
+    """Thin PatchCore-style memory-bank scorer (design §1 score, off-by-default).
+
+    Extracts patches from the panel area, builds a randomly-subsampled memory
+    bank, then scores each position by its L2 distance to the nearest bank patch
+    (normalised to [0,1] by the 99th-percentile distance).  Anomaly = far from
+    every normal panel patch.  A full `anomalib` integration is preferred when a
+    pretrained backbone is warranted; this version is backbone-free (raw pixels).
+    """
+
+    name = "patchcore"
+
+    def channel(self, pre, seg, cfg):
+        c = cfg.get("patchcore", {})
+        patch_size = int(c.get("patch_size", 8))
+        bank_size = int(c.get("bank_size", 256))
+        thresh = float(c.get("anomaly_thresh", 0.5))
+
+        signal = _signal(pre, cfg)
+        h, w = signal.shape
+        panel = seg.panel_mask
+        half = patch_size // 2
+        stride = max(1, patch_size // 2)
+
+        patches: list[np.ndarray] = []
+        positions: list[tuple[int, int]] = []
+        for y in range(half, h - half, stride):
+            for x in range(half, w - half, stride):
+                if not panel[y, x]:
+                    continue
+                patch = signal[y - half : y + half, x - half : x + half]
+                if patch.shape != (patch_size, patch_size):
+                    continue
+                patches.append(patch.ravel())
+                positions.append((y, x))
+
+        if not patches:
+            return np.zeros(signal.shape, dtype=bool), np.zeros(signal.shape, dtype=np.float32)
+
+        patches_arr = np.array(patches, dtype=np.float32)
+        rng = np.random.default_rng(42)
+        n = len(patches_arr)
+        idx = rng.choice(n, size=min(bank_size, n), replace=False)
+        bank = patches_arr[idx]
+
+        nn_dists = cdist(patches_arr, bank, metric="euclidean").min(axis=1)
+        p99 = float(np.percentile(nn_dists, 99))
+        norm = np.clip(nn_dists / p99, 0.0, 1.0) if p99 > 0 else np.zeros_like(nn_dists)
+
+        score = np.zeros(signal.shape, dtype=np.float32)
+        hit = np.zeros(signal.shape, dtype=bool)
+        for (y, x), d in zip(positions, norm):
+            y0, y1 = max(0, y - half), min(h, y + half)
+            x0, x1 = max(0, x - half), min(w, x + half)
+            score[y0:y1, x0:x1] = np.maximum(score[y0:y1, x0:x1], d)
+            if d >= thresh:
+                hit[y0:y1, x0:x1] = True
+
+        score = np.where(panel, score, 0.0).astype(np.float32)
+        hit &= panel
+        return hit, score
+
+
 _BACKENDS: dict[str, Scorer] = {
-    b.name: b for b in (ZScoreScorer(), WhiteTopHatScorer(), OtsuScorer())
+    b.name: b for b in (ZScoreScorer(), WhiteTopHatScorer(), OtsuScorer(), PatchCoreScorer())
 }
+
+# Lightweight backends always run (cheap enough to record even when not fused).
+_LIGHTWEIGHT: frozenset[str] = frozenset({"zscore", "white_tophat", "otsu"})
 
 
 def _signal(pre: PreprocessedFrame, cfg: dict[str, Any]) -> np.ndarray:
@@ -184,13 +251,14 @@ def score_frame(
     min_area = float(cfg["min_candidate_area_frac"]) * total
     max_area = float(cfg["max_candidate_area_frac"]) * total
 
+    fuse = list(cfg["fuse_channels"])
     hits: dict[str, np.ndarray] = {}
     scores: dict[str, np.ndarray] = {}
-    for name in ("zscore", "white_tophat", "otsu"):
-        backend = _BACKENDS[name]
+    for name, backend in _BACKENDS.items():
+        if name not in _LIGHTWEIGHT and name not in fuse:
+            continue  # skip expensive optional backends unless they are fused
         hits[name], scores[name] = backend.channel(pre, seg, cfg)
 
-    fuse = list(cfg["fuse_channels"])
     fused = np.zeros(pre.faithful.shape, dtype=bool)
     for name in fuse:
         fused |= hits[name]

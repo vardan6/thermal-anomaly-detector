@@ -46,6 +46,11 @@
       "kernel": 9,
       "thresh": 0.18
     },
+    "patchcore": {
+      "patch_size": 8,
+      "bank_size": 256,
+      "anomaly_thresh": 0.5
+    },
     "min_candidate_area_frac": 0.00003,
     "max_candidate_area_frac": 0.25
   },

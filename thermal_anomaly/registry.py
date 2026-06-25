@@ -35,7 +35,7 @@ METHOD_KEYS: dict[str, str] = {
 # implemented=False so the column board can render a "research only" badge.
 # These are never selectable via --methods; they appear after schema methods.
 _RESEARCH_STUBS: dict[str, list[str]] = {
-    "score": ["patchcore", "autoencoder", "saliency"],
+    "score": ["autoencoder", "saliency"],
     "segment": ["sam"],
 }
 

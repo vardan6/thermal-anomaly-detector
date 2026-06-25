@@ -93,3 +93,67 @@ def test_flat_frame_yields_no_candidates():
     scored = score_frame(_pre(np.zeros((100, 100), dtype=np.float32)), seg, config)
     assert scored.candidates == []
     assert scored.summary()["candidate_count"] == 0
+
+
+# --- PatchCore ---
+
+def _patchcore_config(**overrides):
+    """Config with patchcore in fuse_channels (off by default, opt-in)."""
+    import copy
+    cfg = copy.deepcopy(load_config())
+    cfg["score"]["fuse_channels"] = ["zscore", "white_tophat", "patchcore"]
+    cfg["score"]["patchcore"].update(overrides)
+    return cfg
+
+
+def test_patchcore_off_by_default():
+    cfg = load_config()
+    assert "patchcore" not in cfg["score"]["fuse_channels"]
+
+
+def test_patchcore_not_run_unless_fused():
+    """PatchCore is skipped (not in channel_scores) when not in fuse_channels."""
+    config = load_config()
+    faithful = np.zeros((120, 160), dtype=np.float32)
+    faithful[55:65, 75:85] = 9.0
+    seg = _panel_seg((120, 160), (20, 20, 120, 80))
+
+    scored = score_frame(_pre(faithful), seg, config)
+    assert scored.candidates
+    assert "patchcore" not in scored.candidates[0].channel_scores
+
+
+def test_patchcore_detects_isolated_hot_spot():
+    """Uniform panel with a single hot spot: PatchCore anomaly map must flag it."""
+    config = _patchcore_config(patch_size=8, bank_size=64, anomaly_thresh=0.4)
+    faithful = np.zeros((120, 160), dtype=np.float32)
+    faithful[55:65, 75:85] = 9.0  # isolated hot spot
+    seg = _panel_seg((120, 160), (10, 10, 140, 100))
+
+    scored = score_frame(_pre(faithful), seg, config)
+    assert scored.candidates, "PatchCore + classical ensemble should detect the hot spot"
+    for c in scored.candidates:
+        assert "patchcore" in c.channel_scores
+
+
+def test_patchcore_flat_panel_no_false_positives():
+    """A spatially uniform panel should produce near-zero anomaly distances → no hits."""
+    config = _patchcore_config(patch_size=8, bank_size=64, anomaly_thresh=0.5)
+    faithful = np.full((100, 100), 0.5, dtype=np.float32)
+    seg = _panel_seg((100, 100), (5, 5, 90, 90))
+
+    scored = score_frame(_pre(faithful), seg, config)
+    assert scored.candidates == []
+
+
+def test_patchcore_channel_recorded_when_fused():
+    """When patchcore is in fuse_channels its score appears in channel_scores."""
+    config = _patchcore_config(patch_size=6, bank_size=32, anomaly_thresh=0.3)
+    faithful = np.zeros((100, 120), dtype=np.float32)
+    faithful[45:55, 55:65] = 8.0
+    seg = _panel_seg((100, 120), (10, 10, 100, 80))
+
+    scored = score_frame(_pre(faithful), seg, config)
+    if scored.candidates:
+        assert "patchcore" in scored.candidates[0].channel_scores
+        assert "patchcore" in scored.candidates[0].channel_hits

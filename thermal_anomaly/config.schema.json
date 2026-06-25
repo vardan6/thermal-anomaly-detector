@@ -156,8 +156,8 @@
         },
         "fuse_channels": {
           "type": "array",
-          "description": "Channels OR-fused into the candidate mask. 'otsu' is always computed and recorded but unreliable at this contrast, so it is omitted from the default fusion (ADR-0003).",
-          "items": {"type": "string", "enum": ["zscore", "white_tophat", "otsu"]},
+          "description": "Channels OR-fused into the candidate mask. 'otsu' is always computed and recorded but unreliable at this contrast, so it is omitted from the default fusion (ADR-0003). 'patchcore' is off by default (expensive; opt-in for research).",
+          "items": {"type": "string", "enum": ["zscore", "white_tophat", "otsu", "patchcore"]},
           "minItems": 1
         },
         "zscore": {
@@ -175,6 +175,16 @@
           "properties": {
             "kernel": {"type": "integer", "minimum": 1, "description": "White top-hat structuring-element size (px); bright spots smaller than this survive."},
             "thresh": {"type": "number", "minimum": 0, "maximum": 1, "description": "Top-hat response on the CLAHE layer [0,1] above which a pixel fires."}
+          }
+        },
+        "patchcore": {
+          "type": "object",
+          "description": "Thin PatchCore-style memory-bank scorer (design §1 score). Off-by-default. Extracts raw-pixel patches from the panel area, builds a randomly-subsampled memory bank, and flags positions whose nearest-bank-patch L2 distance exceeds a normalised threshold.",
+          "additionalProperties": false,
+          "properties": {
+            "patch_size": {"type": "integer", "minimum": 2, "description": "Square patch side length in pixels."},
+            "bank_size": {"type": "integer", "minimum": 1, "description": "Maximum number of randomly-sampled patches kept in the memory bank."},
+            "anomaly_thresh": {"type": "number", "minimum": 0, "maximum": 1, "description": "Normalised nearest-neighbour distance (0–1 after 99th-percentile scaling) above which a position is flagged anomalous."}
           }
         },
         "min_candidate_area_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Minimum candidate area as a fraction of frame area (drops single-pixel noise)."},
