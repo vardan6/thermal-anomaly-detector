@@ -50,6 +50,7 @@
     "max_candidate_area_frac": 0.25
   },
   "characterize": {
+    "rgb_cross_check_threshold": 15.0,
     "extent": {
       "hotspot_max_frac": 0.02,
       "diffuse_max_frac": 0.25,
@@ -72,6 +73,12 @@
       "large-region": "Large warm region (degraded taxonomy)"
     }
   },
+  "inject": {
+    "amplitudes": [0.5, 1.0, 2.0, 3.5, 5.0, 7.0],
+    "patch_radius_px": 10,
+    "random_seed": 42,
+    "min_detectable_rate": 0.5
+  },
   "profile": {
     "saturation_level": 254,
     "min_dimension": 64,
@@ -87,6 +94,9 @@
       "fair": 20.0,
       "poor": 8.0
     }
+  },
+  "runtime": {
+    "process_count": 4
   },
   "output": {
     "dir": "outputs",

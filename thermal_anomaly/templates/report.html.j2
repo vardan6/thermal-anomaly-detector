@@ -10,6 +10,9 @@
   h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
   h2 { font-size: 1.1rem; margin: 1.75rem 0 .6rem; border-bottom: 1px solid #8884; padding-bottom: .2rem; }
   .meta { color: #888; font-size: .85rem; margin-bottom: 1rem; }
+  .links { display: flex; flex-wrap: wrap; gap: .75rem; margin: .9rem 0 1.2rem; font-size: .9rem; }
+  .links a { color: #4a90d9; text-decoration: none; }
+  .links a:hover { text-decoration: underline; }
   .counts { display: flex; flex-wrap: wrap; gap: .6rem; }
   .stat { background: #8881; border-radius: 8px; padding: .5rem .8rem; min-width: 6rem; }
   .stat .n { font-size: 1.3rem; font-weight: 600; display: block; }
@@ -32,6 +35,7 @@
   .warns li { margin-bottom: .2rem; }
   details summary { cursor: pointer; font-weight: 600; }
   .empty { color: #888; font-style: italic; }
+  .note { color: #888; font-size: .82rem; margin: .45rem 0 1rem; }
   .card img { cursor: zoom-in; }
   .frame-cell.has-img { color: #4a90d9; cursor: zoom-in; text-decoration: underline dotted; }
   .frame-cell.has-img:hover { color: #2266bb; }
@@ -68,6 +72,11 @@
     schema v{{ manifest.schema_version }} · {{ manifest.created_utc }}<br>
     input: <code>{{ manifest.input_dir }}</code>
   </div>
+  <div class="links">
+    <a href="{{ manifest_name }}">Manifest JSON</a>
+    <a href="{{ detections_json_name }}">Detections JSON</a>
+    <a href="{{ detections_csv_name }}">Detections CSV</a>
+  </div>
 
   <h2>Run summary</h2>
   <div class="counts">
@@ -93,8 +102,11 @@
   <p class="empty">No warnings.</p>
   {% endif %}
 
-  <h2>Sample frames ({{ cards | length }})</h2>
+  <h2>Sample frames ({{ cards_total }})</h2>
   {% if cards %}
+  {% if cards_total > report_card_limit %}
+  <p class="note">Showing first {{ report_card_limit }} frame cards. Open the full artifacts from the output directory if you need the rest.</p>
+  {% endif %}
   <div class="cards">
     {% for c in cards %}
     <div class="card">
@@ -112,8 +124,11 @@
   <p class="empty">No sample overlays were written (output.sample_count = 0).</p>
   {% endif %}
 
-  <h2>Detections ({{ detections | length }})</h2>
+  <h2>Detections ({{ detections_total }})</h2>
   {% if detections %}
+  {% if detections_total > report_detection_limit %}
+  <p class="note">Showing top {{ report_detection_limit }} detections by severity score. Use the CSV or JSON export for the complete list.</p>
+  {% endif %}
   <div class="tablewrap">
     <table id="dets">
       <thead><tr>

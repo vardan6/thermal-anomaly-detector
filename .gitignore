@@ -4,7 +4,6 @@ docs/init-research/
 AGENTS.md
 CLAUDE.md
 skills/
-hooks/
 .agents/
 .codex/
 .claude/

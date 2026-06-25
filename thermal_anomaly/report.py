@@ -38,6 +38,12 @@ _CSV_BASE_COLUMNS = [
     "low_confidence_taxonomy",
 ]
 
+# The HTML report is a bounded summary view, not the full dataset browser.
+# Large runs stay explorable via the JSON/CSV artifacts instead of forcing one
+# browser tab to render every card and table row at once.
+_REPORT_CARD_LIMIT = 24
+_REPORT_DETECTION_LIMIT = 500
+
 
 def _iter_detections(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     """Flatten every frame's detection records into one list."""
@@ -118,6 +124,15 @@ def _frame_cards(manifest: dict[str, Any], out_dir: Path) -> list[dict[str, Any]
     return cards
 
 
+def _sorted_detections(manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    """Detections ordered by descending severity for summary display."""
+    return sorted(
+        _iter_detections(manifest),
+        key=lambda d: float(d.get("severity_score") or 0),
+        reverse=True,
+    )
+
+
 def write_detections_json(manifest: dict[str, Any], out_dir: Path, json_name: str) -> Path:
     """Write per-detection JSON (flat list); returns its path."""
     detections = _iter_detections(manifest)
@@ -134,16 +149,22 @@ def write_html_report(manifest: dict[str, Any], out_dir: Path, report_name: str)
         autoescape=select_autoescape(["html", "xml"]),
     )
     template = env.get_template("report.html.j2")
+    cards_all = _frame_cards(manifest, out_dir)
+    detections_all = _sorted_detections(manifest)
+    output = manifest.get("config", {}).get("output", {})
     html = template.render(
         manifest=manifest,
         counts=manifest.get("counts", {}),
         warnings=manifest.get("warnings", []),
-        cards=_frame_cards(manifest, out_dir),
-        detections=sorted(
-            _iter_detections(manifest),
-            key=lambda d: float(d.get("severity_score") or 0),
-            reverse=True,
-        ),
+        cards=cards_all[:_REPORT_CARD_LIMIT],
+        cards_total=len(cards_all),
+        detections=detections_all[:_REPORT_DETECTION_LIMIT],
+        detections_total=len(detections_all),
+        report_card_limit=_REPORT_CARD_LIMIT,
+        report_detection_limit=_REPORT_DETECTION_LIMIT,
+        manifest_name=output.get("manifest_name", "run.json"),
+        detections_json_name=output.get("detections_name", "detections.json"),
+        detections_csv_name=output.get("csv_name", "detections.csv"),
     )
     path = out_dir / report_name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -161,3 +182,22 @@ def write_outputs(
         "detections_json": write_detections_json(manifest, out_dir, out["detections_name"]),
         "report": write_html_report(manifest, out_dir, out["report_name"]),
     }
+
+
+def write_comparison_html(comparison: dict[str, Any], out_dir: Path) -> Path:
+    """Render the method-comparison HTML report; returns its path."""
+    env = Environment(
+        loader=FileSystemLoader(str(_TEMPLATE_DIR)),
+        autoescape=select_autoescape(["html", "xml"]),
+    )
+    template = env.get_template("compare.html.j2")
+    html = template.render(
+        scorecard=comparison.get("scorecard", []),
+        agreement=comparison.get("pairwise_agreement", {}),
+        runs_dir=comparison.get("runs_dir", ""),
+        created_utc=comparison.get("created_utc", ""),
+    )
+    path = out_dir / "comparison.html"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(html, encoding="utf-8")
+    return path

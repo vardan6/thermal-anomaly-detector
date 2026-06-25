@@ -158,13 +158,20 @@ def _signal(pre: PreprocessedFrame, cfg: dict[str, Any]) -> np.ndarray:
 
 
 def _module_for(centroid: tuple[int, int], modules: list[Module]) -> str:
-    """Module whose bbox contains the candidate centroid (panel-gating identity)."""
+    """Module whose bbox contains the candidate centroid (panel-gating identity).
+    When the centroid falls in an inter-module gap, pick the nearest module by
+    bbox-center distance instead of defaulting to modules[0]."""
     cx, cy = centroid
     for m in modules:
         x, y, w, h = m.bbox
         if x <= cx < x + w and y <= cy < y + h:
             return m.module_id
-    return modules[0].module_id if modules else "full_frame"
+    if not modules:
+        return "full_frame"
+    def _dist(m: Module) -> float:
+        x, y, w, h = m.bbox
+        return (cx - (x + w / 2)) ** 2 + (cy - (y + h / 2)) ** 2
+    return min(modules, key=_dist).module_id
 
 
 def score_frame(

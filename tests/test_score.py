@@ -7,7 +7,7 @@ import numpy as np
 
 from thermal_anomaly.config import load_config
 from thermal_anomaly.preprocess import PreprocessedFrame
-from thermal_anomaly.score import score_frame
+from thermal_anomaly.score import _module_for, score_frame
 from thermal_anomaly.segment import Module, SegmentationResult
 
 
@@ -74,6 +74,17 @@ def test_otsu_recorded_but_not_fused_by_default():
     scored = score_frame(_pre(faithful), seg, config)
     assert scored.candidates  # zscore still fires
     assert "otsu" in scored.candidates[0].channel_scores  # recorded
+
+
+def test_module_for_gap_centroid_picks_nearest_not_first():
+    # Centroid falls in the gap between two modules; must pick the closer one,
+    # not blindly return modules[0] (backlog fix D).
+    left  = Module(module_id="m000", bbox=(0,   0, 40, 40), area_px=1600)
+    right = Module(module_id="m001", bbox=(60,  0, 40, 40), area_px=1600)
+    # centroid at (55, 20) — gap between x=40 and x=60, closer to right (dist 5 vs 35)
+    assert _module_for((55, 20), [left, right]) == "m001"
+    # centroid at (45, 20) — closer to left (dist 15 vs 25)
+    assert _module_for((45, 20), [left, right]) == "m000"
 
 
 def test_flat_frame_yields_no_candidates():

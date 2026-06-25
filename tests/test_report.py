@@ -40,6 +40,13 @@ def _manifest() -> dict:
         "created_utc": "2026-06-24T00:00:00+00:00",
         "input_dir": "/data/92",
         "status": "ok",
+        "config": {
+            "output": {
+                "manifest_name": "run.json",
+                "csv_name": "detections.csv",
+                "detections_name": "detections.json",
+            }
+        },
         "counts": {
             "frames": 2, "rgb_paired": 0, "skipped": 0,
             "degraded_segmentation": 0, "quality_flagged": 1,
@@ -109,6 +116,37 @@ def test_write_html_report_is_self_contained_and_renders_data(tmp_path):
     assert "score/t__0001_detections.png" in html  # overlay card link
     assert "Single hotspot (IEC: cell hotspot)" in html  # detection row
     assert "sharpness graded poor" in html  # warning surfaced
+    assert 'href="run.json"' in html
+    assert 'href="detections.csv"' in html
+    assert 'href="detections.json"' in html
+
+
+def test_write_html_report_caps_large_card_and_detection_sections(tmp_path):
+    manifest = _manifest()
+    manifest["frames"] = []
+    for idx in range(30):
+        frame_id = f"t/{idx:04d}"
+        manifest["frames"].append({
+            "frame_id": frame_id,
+            "status": "ok",
+            "profile": {"readable": True, "worst_grade": "good"},
+            "artifacts": {"detection_overlay_png": f"score/{idx:04d}.png"},
+            "detections": [_detection(f"{idx:04d}/m000/d00", "high", float(1000 - idx))],
+        })
+    for idx in range(600):
+        manifest["frames"][idx % 30]["detections"].append(
+            _detection(f"extra/{idx:04d}", "low", float(idx))
+        )
+    manifest["counts"]["frames"] = len(manifest["frames"])
+    manifest["counts"]["detections"] = sum(len(f["detections"]) for f in manifest["frames"])
+
+    path = write_html_report(manifest, tmp_path, "report.html")
+    html = path.read_text(encoding="utf-8")
+
+    assert html.count('class="card"') == 24
+    assert html.count('<tr>') == 501  # header + capped rows
+    assert "Showing first 24 frame cards." in html
+    assert "Showing top 500 detections by severity score." in html
 
 
 def test_write_outputs_uses_config_names(tmp_path):

@@ -24,14 +24,42 @@ web-readiness per-detection record contract (ADR-0006).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+import cv2
+import numpy as np
 
 from .loader import ThermalFrame
 from .score import Candidate, ScoredFrame
 from .segment import SegmentationResult
 
 POLARITY = "hot"  # single channel (ADR-0003)
-RGB_TAG_DEFAULT = "thermal_only"  # automated visible cross-check is round-2
+RGB_TAG_DEFAULT = "thermal_only"  # fallback when no RGB pair or decode fails
+RGB_TAG_VISIBLE = "visible_in_both"
+
+
+def _rgb_visibility(rgb_path: Path, bbox_px: tuple[int, int, int, int], threshold: float) -> bool:
+    """True when the visible RGB has local structure (std > threshold) in the candidate bbox.
+
+    A thermal-only electrical fault leaves the surface unremarkable in visible;
+    a cosmetic/surface feature appears in both (evaluation-strategy.md §Pillar 4).
+    Threshold is on 0-255 uint8 grayscale units.
+    """
+    try:
+        data = np.frombuffer(rgb_path.read_bytes(), dtype=np.uint8)
+        img = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            return False
+        h_img, w_img = img.shape
+        x, y, w, h = bbox_px
+        x1, y1 = max(x, 0), max(y, 0)
+        x2, y2 = min(x + w, w_img), min(y + h, h_img)
+        if x2 <= x1 or y2 <= y1:
+            return False
+        return float(img[y1:y2, x1:x2].std()) > threshold
+    except OSError:
+        return False
 
 
 @dataclass(frozen=True)
@@ -126,6 +154,7 @@ def characterize_frame(
     """Turn one frame's candidates into characterized `Detection`s (continuous
     severity; buckets assigned later by `assign_severity_buckets`)."""
     cfg = config["characterize"]
+    rgb_threshold = float(cfg.get("rgb_cross_check_threshold", 15.0))
     module_area = {m.module_id: m.area_px for m in seg.modules}
     height, width = frame_shape
     frame_area = height * width
@@ -137,6 +166,10 @@ def characterize_frame(
         extent, low_conf = _extent_bucket(cand, m_area, scored.degraded, frame_area, cfg)
         score, axes = _severity_score(cand, m_area, cfg)
         x, y, w, h = cand.bbox
+        if frame.has_rgb and _rgb_visibility(frame.rgb_path, cand.bbox, rgb_threshold):
+            rgb_tag = RGB_TAG_VISIBLE
+        else:
+            rgb_tag = RGB_TAG_DEFAULT
         detections.append(
             Detection(
                 detection_id=f"{safe_frame}/{cand.module_id}/d{index:02d}",
@@ -149,7 +182,7 @@ def characterize_frame(
                 extent=extent,
                 severity_score=score,
                 severity_axes=axes,
-                rgb_tag=RGB_TAG_DEFAULT,
+                rgb_tag=rgb_tag,
                 rgb_paired=frame.has_rgb,
                 maps_to=cfg["maps_to"].get(extent, extent),
                 maps_to_heuristic=True,

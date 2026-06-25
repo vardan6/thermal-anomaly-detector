@@ -59,6 +59,15 @@ def _frame_id(thermal_path: Path, root: Path) -> str:
     return rel.with_suffix("").as_posix()
 
 
+def _closest_rgb(thermal: Path, candidates: list[Path]) -> Path:
+    """Pick the RGB candidate that shares the most ancestor path components with
+    the thermal file, breaking ties that arise when stems collide across unrelated
+    subdirectories (e.g. site1/rgb/f01.png vs site2/rgb/f01.png)."""
+    def _common(a: Path, b: Path) -> int:
+        return sum(p == q for p, q in zip(a.parts, b.parts))
+    return max(candidates, key=lambda c: _common(thermal, c))
+
+
 def _index_rgb_candidates(
     root: Path, rgb_extensions: set[str], rgb_dir_names: set[str]
 ) -> dict[str, list[Path]]:
@@ -96,7 +105,7 @@ class ThermalSource:
             ):
                 continue
             rgb_matches = rgb_index.get(thermal_path.stem, [])
-            rgb_path = rgb_matches[0] if rgb_matches else None
+            rgb_path = _closest_rgb(thermal_path, rgb_matches) if rgb_matches else None
             frames.append(
                 ThermalFrame(
                     frame_id=_frame_id(thermal_path, self.root),

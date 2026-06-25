@@ -5,7 +5,7 @@
   "description": "Single source of truth for run configuration. Validates configs, documents parameters, and (future) generates the web column-board form. Every code parameter has a default here (no magic literals).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["loader", "preprocess", "segment", "score", "characterize", "profile", "output"],
+  "required": ["loader", "preprocess", "segment", "score", "characterize", "profile", "inject", "runtime", "output"],
   "properties": {
     "loader": {
       "type": "object",
@@ -187,6 +187,11 @@
       "additionalProperties": false,
       "required": ["extent", "severity", "maps_to"],
       "properties": {
+        "rgb_cross_check_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Grayscale std-dev threshold (0-255 scale) in the candidate bbox of the visible RGB image above which the candidate is tagged visible_in_both. Below it → thermal_only. Ignored when no RGB pair is present."
+        },
         "extent": {
           "type": "object",
           "additionalProperties": false,
@@ -266,6 +271,48 @@
             "fair": {"type": "number", "minimum": 0, "description": "Contrast at/above this is good."},
             "poor": {"type": "number", "minimum": 0, "description": "Contrast below this is poor (flat) and raises a warning."}
           }
+        }
+      }
+    },
+    "inject": {
+      "type": "object",
+      "description": "Synthetic anomaly injection harness parameters (evaluation-strategy.md Pillar 2). Used by 'thermal-anomaly inject'.",
+      "additionalProperties": false,
+      "required": ["amplitudes", "patch_radius_px", "random_seed", "min_detectable_rate"],
+      "properties": {
+        "amplitudes": {
+          "type": "array",
+          "description": "Ordered list of hotspot amplitudes (in faithful-signal MAD units) to sweep. Each value is injected independently and scored.",
+          "items": {"type": "number", "exclusiveMinimum": 0},
+          "minItems": 1
+        },
+        "patch_radius_px": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Gaussian hotspot radius in pixels."
+        },
+        "random_seed": {
+          "type": "integer",
+          "description": "Seed for the PRNG that picks panel injection locations. Fixed seed gives reproducible curves."
+        },
+        "min_detectable_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Detection-rate threshold used to report min_detectable_amplitude in sensitivity stats."
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "description": "Run-time execution controls for the local CLI pipeline.",
+      "additionalProperties": false,
+      "required": ["process_count"],
+      "properties": {
+        "process_count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of worker processes used for per-frame profile/preprocess/segment/score/characterize work. Set to 1 to disable parallelism."
         }
       }
     },

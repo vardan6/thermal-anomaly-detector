@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -66,6 +68,15 @@ class PreprocessedFrame:
 # --- individual steps (pure; each reads only config + array) ----------------
 
 
+def _decode_gray_bytes(raw: bytes, label: Path) -> np.ndarray:
+    """Decode pre-read bytes to a single-channel float32 array."""
+    data = np.frombuffer(raw, dtype=np.uint8)
+    img = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        raise FrameDecodeError(f"Could not decode frame: {label}")
+    return img.astype(np.float32)
+
+
 def _decode_gray(path: Path) -> np.ndarray:
     """Decode a frame to a single-channel float32 array (channelize)."""
     # imdecode from bytes keeps us off OS-specific path handling (ADR-0007).
@@ -73,11 +84,7 @@ def _decode_gray(path: Path) -> np.ndarray:
         raw = path.read_bytes()
     except OSError as exc:
         raise FrameDecodeError(f"Could not read frame: {path}") from exc
-    data = np.frombuffer(raw, dtype=np.uint8)
-    img = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
-    if img is None:
-        raise FrameDecodeError(f"Could not decode frame: {path}")
-    return img.astype(np.float32)
+    return _decode_gray_bytes(raw, path)
 
 
 def _resolve_polarity(gray: np.ndarray, polarity: str) -> str:
@@ -172,12 +179,8 @@ def _clahe(signal: np.ndarray, valid: np.ndarray, cfg: dict[str, Any]) -> np.nda
 # --- cache ------------------------------------------------------------------
 
 
-def _cache_key(frame: ThermalFrame, cfg: dict[str, Any]) -> str:
+def _cache_key(source_bytes: bytes, cfg: dict[str, Any]) -> str:
     """``hash(source bytes + preprocess-config + code-version)`` (design §1)."""
-    try:
-        source_bytes = frame.thermal_path.read_bytes()
-    except OSError as exc:
-        raise FrameDecodeError(f"Could not read frame: {frame.thermal_path}") from exc
     h = hashlib.sha256()
     h.update(source_bytes)
     h.update(json.dumps(cfg, sort_keys=True).encode("utf-8"))
@@ -204,15 +207,28 @@ def _load_cached(path: Path, frame_id: str) -> PreprocessedFrame | None:
 
 def _store_cached(path: Path, pre: PreprocessedFrame) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(
-        path,
-        faithful=pre.faithful,
-        clahe=pre.clahe,
-        valid_mask=pre.valid_mask,
-        polarity=pre.polarity,
-        stat_keys=np.array(list(pre.stats.keys())),
-        stat_vals=np.array(list(pre.stats.values()), dtype=np.float64),
-    )
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent,
+            prefix=f"{path.stem}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            np.savez_compressed(
+                handle,
+                faithful=pre.faithful,
+                clahe=pre.clahe,
+                valid_mask=pre.valid_mask,
+                polarity=pre.polarity,
+                stat_keys=np.array(list(pre.stats.keys())),
+                stat_vals=np.array(list(pre.stats.values()), dtype=np.float64),
+            )
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
 
 
 # --- public entry point -----------------------------------------------------
@@ -228,14 +244,19 @@ def preprocess_frame(
     frame (caller logs-and-skips, ADR-0002)."""
     cfg = config["preprocess"]
 
+    try:
+        source_bytes = frame.thermal_path.read_bytes()
+    except OSError as exc:
+        raise FrameDecodeError(f"Could not read frame: {frame.thermal_path}") from exc
+
     cache_path: Path | None = None
     if cache_dir is not None:
-        cache_path = Path(cache_dir) / f"{_cache_key(frame, cfg)}.npz"
+        cache_path = Path(cache_dir) / f"{_cache_key(source_bytes, cfg)}.npz"
         cached = _load_cached(cache_path, frame.frame_id)
         if cached is not None:
             return cached
 
-    gray = _decode_gray(frame.thermal_path)
+    gray = _decode_gray_bytes(source_bytes, frame.thermal_path)
     polarity = _resolve_polarity(gray, cfg["polarity"])
     white_hot = _polarity_normalize(gray, polarity)
     valid = _mask(white_hot, cfg)
