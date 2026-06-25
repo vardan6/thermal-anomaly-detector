@@ -100,6 +100,12 @@
       "poor": 8.0
     }
   },
+  "temporal": {
+    "enabled": false,
+    "iou_thresh": 0.3,
+    "max_gap_frames": 1,
+    "persistence_cap": 5
+  },
   "runtime": {
     "process_count": 4
   },

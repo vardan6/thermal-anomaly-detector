@@ -5,7 +5,7 @@
   "description": "Single source of truth for run configuration. Validates configs, documents parameters, and (future) generates the web column-board form. Every code parameter has a default here (no magic literals).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["loader", "preprocess", "segment", "score", "characterize", "profile", "inject", "runtime", "output"],
+  "required": ["loader", "preprocess", "segment", "score", "characterize", "profile", "inject", "temporal", "runtime", "output"],
   "properties": {
     "loader": {
       "type": "object",
@@ -310,6 +310,34 @@
           "minimum": 0,
           "maximum": 1,
           "description": "Detection-rate threshold used to report min_detectable_amplitude in sensitivity stats."
+        }
+      }
+    },
+    "temporal": {
+      "type": "object",
+      "description": "Multi-frame detection persistence (design §8 degraded-fallback). Disabled by default; enable only after validating that frame order and module alignment are reliable on your corpus.",
+      "additionalProperties": false,
+      "required": ["enabled", "iou_thresh", "max_gap_frames", "persistence_cap"],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "When false (default), detections get persistence=1 and track_id=null. Enable only after validating that consecutive frames have stable module alignment."
+        },
+        "iou_thresh": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Minimum IoU between a detection bbox and a track's last bbox for the detection to continue the track."
+        },
+        "max_gap_frames": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "A track survives this many consecutive frames with no matching detection before it is closed."
+        },
+        "persistence_cap": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Persistence count used as the full-weight ceiling for the severity persistence axis (reserved for future severity weighting)."
         }
       }
     },

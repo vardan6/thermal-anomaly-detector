@@ -106,6 +106,8 @@ class Detection:
             "channel_scores": self.channel_scores,
             "channel_hits": self.channel_hits,
             "low_confidence_taxonomy": self.low_confidence_taxonomy,
+            "persistence": 1,
+            "track_id": None,
         }
 
 

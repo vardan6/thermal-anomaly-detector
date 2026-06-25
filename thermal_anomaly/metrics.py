@@ -15,6 +15,38 @@ from __future__ import annotations
 from typing import Any
 
 
+def persistence_stats(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Distribution of detection persistence counts across ok frames.
+
+    Returns counts of detections with persistence >= 2 (seen in more than one
+    consecutive frame) plus mean/max persistence and total detections.
+    persistence=1 means the detection appeared in exactly one frame (no temporal
+    link); values > 1 indicate the detection re-appeared across frames.
+    """
+    counts: list[int] = []
+    for frame in manifest.get("frames", []):
+        if frame.get("status") != "ok":
+            continue
+        for det in frame.get("detections", []):
+            counts.append(int(det.get("persistence", 1)))
+    if not counts:
+        return {
+            "total_detections": 0,
+            "persistent_count": 0,
+            "persistent_fraction": 0.0,
+            "mean_persistence": 0.0,
+            "max_persistence": 0,
+        }
+    persistent = sum(1 for c in counts if c >= 2)
+    return {
+        "total_detections": len(counts),
+        "persistent_count": persistent,
+        "persistent_fraction": round(persistent / len(counts), 4),
+        "mean_persistence": round(sum(counts) / len(counts), 3),
+        "max_persistence": max(counts),
+    }
+
+
 def rgb_tag_stats(manifest: dict[str, Any]) -> dict[str, Any]:
     """Count rgb_tag values across all detections in ok frames.
 

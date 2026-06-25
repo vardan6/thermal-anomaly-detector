@@ -37,6 +37,7 @@ from .characterize import (
 from . import report
 from .config import ConfigError, load_config
 from .loader import ThermalFrame, ThermalSource
+from .temporal import link_detections
 from .inject import SweepFrame, sensitivity_sweep
 from .preprocess import FrameDecodeError, PreprocessedFrame, preprocess_frame
 from .profiler import profile_frame
@@ -468,8 +469,11 @@ def _run(args: argparse.Namespace) -> int:
     now = datetime.now(timezone.utc)
     run_id = _new_run_id(now)
     t_report_start = time.perf_counter()
+    temporal_enabled = config.get("temporal", {}).get("enabled", False)
     for variant in variants:
         _assign_severity_buckets(variant.records, variant.all_detections, config)
+        if temporal_enabled:
+            link_detections(variant.records, config["temporal"])
         manifest = _build_manifest(
             run_id, variant.variant_id, now, source.root, variant.config(config),
             frames, variant.records, extra_counts, warnings, len(variant.all_detections),
@@ -678,6 +682,68 @@ def _inject(args: argparse.Namespace) -> int:
     return 0
 
 
+def _patchcore_build(args: argparse.Namespace) -> int:
+    """Build a PatchCore memory bank from panel patches of the input frames.
+
+    Preprocesses each frame (using cache), segments the panel area, then
+    extracts non-overlapping patches and saves them as a .npz bank file.
+    Use the bank path in ``score.patchcore.bank_path`` (user config) to drive
+    the PatchCoreScorer in a subsequent run from frames with anomalies.
+    """
+    config = load_config(args.config)
+    source = ThermalSource(args.input, config["loader"])
+    tf_list = source.frames()
+    if not tf_list:
+        print(f"error: no thermal frames found under {source.root}", file=sys.stderr)
+        return 1
+
+    pc_cfg = config.get("score", {}).get("patchcore", {})
+    patch_size = int(pc_cfg.get("patch_size", 8))
+    bank_size = int(pc_cfg.get("bank_size", 1000))
+    cache_dir = Path(config["output"]["cache_dir"])
+
+    all_patches: list[np.ndarray] = []
+    total = len(tf_list)
+    print(f"Building PatchCore bank from {total} frame(s) ...", file=sys.stderr, flush=True)
+    for i, tf in enumerate(tf_list):
+        print(f"  [{i + 1}/{total}] {tf.frame_id}", file=sys.stderr, flush=True)
+        try:
+            pre = preprocess_frame(tf, config, cache_dir)
+        except FrameDecodeError as exc:
+            print(f"  skipped: {exc}", file=sys.stderr)
+            continue
+        seg = segment_frame(pre, config)
+        signal = pre.faithful
+        h, w = signal.shape
+        for y in range(0, h - patch_size + 1, patch_size):
+            for x in range(0, w - patch_size + 1, patch_size):
+                if seg.panel_mask[y : y + patch_size, x : x + patch_size].mean() < 0.5:
+                    continue
+                all_patches.append(
+                    signal[y : y + patch_size, x : x + patch_size].ravel().astype(np.float32)
+                )
+
+    if not all_patches:
+        print("error: no panel patches extracted", file=sys.stderr)
+        return 1
+
+    bank = np.array(all_patches, dtype=np.float32)
+    if len(bank) > bank_size:
+        rng = np.random.default_rng(42)
+        bank = bank[rng.choice(len(bank), bank_size, replace=False)]
+
+    out_path = Path(args.out)
+    if not out_path.suffix:
+        out_path = out_path.with_suffix(".npz")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(str(out_path), patches=bank)
+
+    print(f"\nBank: {len(bank)} patches ({patch_size}×{patch_size} px) from {total} frame(s)")
+    print(f"  saved: {out_path}")
+    print(f"  use in config: score.patchcore.bank_path = \"{out_path}\"")
+    return 0
+
+
 def _describe(args: argparse.Namespace) -> int:
     """Emit the capabilities manifest (steps × methods × params × defaults) as
     JSON to stdout — the `--describe` web-readiness contract (design §5)."""
@@ -765,6 +831,24 @@ def build_parser() -> argparse.ArgumentParser:
              "Overrides config inject.amplitudes. Example: '0.5,1.0,2.0,3.5,5.0'.",
     )
     inj.set_defaults(func=_inject)
+
+    pcb = sub.add_parser(
+        "patchcore-build",
+        help="Build a PatchCore memory bank from normal-panel frames.",
+    )
+    pcb.add_argument(
+        "--input", required=True, type=Path,
+        help="Images directory of normal frames to extract patches from.",
+    )
+    pcb.add_argument(
+        "--out", required=True, type=Path,
+        help="Output path for the bank .npz file (e.g. outputs/bank.npz).",
+    )
+    pcb.add_argument(
+        "--config", type=Path, default=None,
+        help="Optional user config (JSON or YAML), merged over bundled defaults.",
+    )
+    pcb.set_defaults(func=_patchcore_build)
 
     return parser
 
