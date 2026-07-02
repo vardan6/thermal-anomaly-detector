@@ -22,6 +22,7 @@ track `92`, **non-radiometric 8-bit grayscale**, ground-oblique, evening capture
   dark inter-module gaps/framing/shadows, off-panel warm objects.
 - The corpus is **positive-scarce** (≈no confirmed faults) → framed as
   **novelty/outlier detection, not classification** (see ADR-0001).
+- Full tier-classified taxonomy (Confirmed / Likely / Theoretical): `docs/research/anomaly-taxonomy.md`.
 
 ## Functional requirements `[NOW]`
 
@@ -33,6 +34,13 @@ track `92`, **non-radiometric 8-bit grayscale**, ground-oblique, evening capture
    parameters derived from per-image robust stats (no magic literals).
 4. **Segment** panels/modules (classical: geometric + intensity-band), with a
    **full-frame degraded-mode fallback** when confidence is low. Never halts.
+   Each panel is processed **separately** as its true **trapezoid/polygon** shape
+   (ground-oblique views are not rectangular), scored on the **panel face only with
+   the frame/border excluded**. Panels **clipped by the image border are skipped**
+   (overlapping capture means each panel is whole in some frame); recovering edge
+   panels is a multi-frame concern, not mandatory. Panel **edges** are a separate
+   anomaly type for later, not a face hit. See ADR-0008 +
+   `docs/research/panel-segmentation-geometry.md`.
 5. **Score** candidates with the default **hot ensemble** (local robust z-score +
    white top-hat + per-region Otsu), **gated to panel area**, fused OR with
    per-channel scores recorded.
@@ -43,7 +51,15 @@ track `92`, **non-radiometric 8-bit grayscale**, ground-oblique, evening capture
 7. **Output**: overlay PNG + per-detection JSON/CSV + a **static HTML report**
    (run summary, per-frame overlays, sortable detection table). Stable IDs
    (`run_id`/`frame_id`/`module_id`/`detection_id`/`variant_id`).
-8. **Portable clone-and-run** on macOS, Windows, Linux/WSL.
+8. **Pipeline demo / debug mode**: a single-image command must run the same
+   pipeline stages/sub-steps as `run` and emit an isolated static HTML page plus
+   per-substep artifacts that show what each stage/sub-step produced and the key
+   values used, so one image can be inspected for debugging and understanding.
+   When `run` supports method/algorithm/option selection, `pipeline-demo` must
+   support the same selectable surface for the executed path wherever the option
+   is compatible with single-image inspection; only genuinely unsolved conflicts
+   may be excluded, and those exclusions must be explicit.
+9. **Portable clone-and-run** on macOS, Windows, Linux/WSL.
 
 ## Constraints
 
@@ -60,6 +76,11 @@ track `92`, **non-radiometric 8-bit grayscale**, ground-oblique, evening capture
 
 - A clone → install → `thermal-anomaly run --input <dir>` produces overlays +
   JSON/CSV + HTML report with **no config editing required**, on all three OSes.
+- `thermal-anomaly pipeline-demo --input <image>` writes a separate output tree
+  and an HTML page that shows the same executed pipeline path, with per-stage /
+  per-substep outputs and values for that image, while honoring the same
+  method/algorithm/option selection behavior as `run` except for explicit
+  unsolved conflicts.
 - On the user-marked frames, the marked hot patches/spots are surfaced as
   candidates; the bright warm figure and dark streaks are **not** flagged.
 - Primary quality metric = **low false-positives per frame** on normal data

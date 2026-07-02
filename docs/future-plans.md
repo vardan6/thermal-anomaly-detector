@@ -1,11 +1,9 @@
-# Future Plans — research platform, presets & review UI
+# Future Plans — deferred backlog and longer-horizon ideas
 
-> Vision + agreed decisions + prioritised next steps for turning the detector
-> into a research platform. **Durable decisions live in design §9**
-> (`docs/design/pipeline-architecture.md`); **slice sequencing lives in
-> `roadmap.md` (Phase 3)**. This doc is the human-facing narrative so we don't
-> re-litigate it — captured from the 2026-06-24 grill. Live status is in
-> `activeContext.md`. Pipeline×source×status map: `docs/pipeline-steps.md`.
+> This doc holds deferred work that should not stay in `roadmap.md`. Durable
+> product/architecture decisions live in `docs/design/pipeline-architecture.md`
+> §9. Active slice sequencing lives in `roadmap.md`; live session state lives in
+> `activeContext.md`.
 
 ## The vision (what we're building toward)
 
@@ -50,47 +48,41 @@ app, but that is **deferred** — see "Front-end" below.
 7. **Report scalability + anomaly-review UI are separate concerns**, not part of
    the board.
 
-## What already exists (built; verify before re-doing)
+## Deferred from the roadmap
 
-> ⚠️ All Phase-2 work below is **UNCOMMITTED** in the working tree (HEAD =
-> S-review; 61 tests pass). **Commit it before building further.**
+These are intentionally out of `roadmap.md` because they are not the next active
+vertical slices.
 
-- **Capabilities manifest** — `thermal-anomaly --describe` → JSON of
-  steps × methods × params × defaults (`registry.py`). This is the data the board
-  renders. *Gap: no `implemented` flag yet — only schema-enum (implemented) methods.*
-- **Variant runner** — `run --methods a,b,c` runs each method single-channel + the
-  default ensemble in one shared-upstream pass, into `outputs/<variant>/` with a
-  `variant_id` manifest/report/CSV each. *This is the "isolated dir per config".
-  Gap: dirs named by method only, no hash/label identity.*
-- **Comparison** — `compare --runs <dir>` → `comparison.json` + `comparison.html`
-  (FP-rate per frame, inter-method agreement, method scorecard; `metrics.py`).
-- **Config + schema** — `config.json` + `config.schema.json` (single source of
-  truth, validates + documents every param; YAML also accepted). ADR-0005.
+- **Wider input formats.** PNG-only default + 8-bit OpenCV decode is still the
+  supported path. Value-preserving 16-bit TIFF / `.npy` ingest stays deferred
+  until wider data is promoted.
+- **Web column-board front-end.** Render `--describe`, emit a preset, and keep
+  execution/job state decoupled from the engine. This remains a later product
+  step after the CLI/config workflow.
 
-## Prioritised next steps (build order — see roadmap.md Phase 3)
+## Scope expansions
 
-1. **Commit the uncommitted Phase-2 work** (it's functional; 61 tests pass). HITL.
-2. **`implemented: true|false` flag in `--describe`.** Smallest slice toward the
-   board; satisfies "show not-implemented, marked". AFK.
-3. **Config identity (hash + optional label) + isolated output dirs.** AFK.
-4. **Preset save/load** (named config files → `run --config`). AFK.
-5. **Starter-config preset library** — the few configs worth testing first:
-   `default-ensemble` (zscore+white_tophat), `zscore-only`, `add-otsu`,
-   `clahe-signal`. (We already know zscore is the workhorse and otsu is an
-   off-by-default anti-overfit hedge — ADR-0003/0004.) AFK.
-6. **Report scalability fix** — static HTML hangs the browser at corpus size;
-   paginate / lazy-load / cap. AFK.
-7. **Anomaly-review / navigation UI** — browse, filter, triage detections. HITL (design).
-8. `[FUTURE-IDEA]` **Web column-board front-end** — renders `--describe`, emits a
-   preset; needs a backend executor + job state (`ProgressReporter`, design §5). HITL.
+These require new data, a product decision, or both before they should re-enter
+the active roadmap.
 
-## Open questions (carried)
+- `[FUTURE-DATA]` **Radiometric branch.** Add °C / IEC ΔT severity, 16-bit
+  TIFF/`.npy` value-preserving read, and FLIR/DJI/SIYI vendor radiometric
+  parsing.
+- `[FUTURE-DATA]` **Saliency / region-growing refinement.** Add saliency-driven
+  refinement and a SAM segmentation backend.
+- `[FUTURE-IDEA]` **FastAPI web app.** Add a column-board config editor,
+  run-status timeline, and output-browse pages on top of the existing CLI/output
+  contracts.
+- `[FUTURE-IDEA]` **Autoencoder / supervised paths.** Extend beyond the current
+  classical + PatchCore research path and support the full 12-class taxonomy as
+  labels.
+- `[FUTURE-IDEA]` **Docker image.** Primarily for future web-app deployment.
 
-- Widget types per step: checkbox vs radio vs dropdown — decide per step from
-  selection cardinality once the `implemented` flag + cardinality are in `--describe`.
-- Blocked-widget UX: gray + tooltip vs inline message vs warning icon — defer to
-  the front-end slice; the data (reason) comes from the manifest regardless.
-- Comparison UX beyond the scorecard: side-by-side overlay grid (roadmap Phase 2).
-- ~22 detections/frame (high-recall by design) — tune against the FP-rate metric,
-  not by hand (use `compare`).
-</content>
+## Front-end notes
+
+- The board stays a renderer of `--describe`; its only output is a preset config
+  for `run --config`.
+- The first front-end should consume declarative constraints from the
+  manifest/schema rather than hardcoding workflow rules.
+- Widget choices and blocked-state UX stay open until the front-end slice is
+  active.

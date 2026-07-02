@@ -4,6 +4,16 @@
   "title": "Thermal Anomaly Detector configuration",
   "description": "Single source of truth for run configuration. Validates configs, documents parameters, and (future) generates the web column-board form. Every code parameter has a default here (no magic literals).",
   "type": "object",
+  "$defs": {
+    "coreScorer": {
+      "type": "string",
+      "enum": ["zscore", "white_tophat", "otsu", "cell_grid", "patchcore"]
+    },
+    "researchScorer": {
+      "type": "string",
+      "enum": ["anomalib_patchcore", "padim"]
+    }
+  },
   "additionalProperties": false,
   "required": ["loader", "preprocess", "segment", "score", "characterize", "profile", "inject", "temporal", "runtime", "output"],
   "properties": {
@@ -102,7 +112,7 @@
       "type": "object",
       "description": "Classical PanelSegmenter with degraded full-frame fallback (design §1, ADR-0002).",
       "additionalProperties": false,
-      "required": ["backends", "min_confidence", "module_aspect_max", "intensity_band", "geometric"],
+      "required": ["backends", "min_confidence", "module_aspect_max", "module_geometry", "intensity_band", "geometric"],
       "properties": {
         "backends": {
           "type": "array",
@@ -120,6 +130,34 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "description": "Maximum long/short side ratio for an accepted module region."
+        },
+        "module_geometry": {
+          "type": "object",
+          "description": "ADR-0008 quad-fit thresholds for production module extraction and the real-image evaluation command.",
+          "additionalProperties": false,
+          "required": ["approx_epsilon_frac", "accept_iou", "face_inset_px", "skip_border_clipped"],
+          "properties": {
+            "approx_epsilon_frac": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Contour-perimeter fraction used as approxPolyDP epsilon during per-component quad fitting."
+            },
+            "accept_iou": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Minimum IoU required for a fitted quad to become a production module mask."
+            },
+            "face_inset_px": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Inset margin in pixels applied to each accepted module quad before building the scored face mask."
+            },
+            "skip_border_clipped": {
+              "type": "boolean",
+              "description": "When true, drop connected components whose bbox touches the image border before quad fitting."
+            }
+          }
         },
         "intensity_band": {
           "type": "object",
@@ -147,7 +185,7 @@
       "type": "object",
       "description": "Default hot ensemble scorer, panel-gated (design §1, ADR-0003/0004). Channels are computed local-relative over module context and OR-fused; per-channel scores are recorded on every candidate.",
       "additionalProperties": false,
-      "required": ["signal", "fuse_channels", "zscore", "white_tophat", "min_candidate_area_frac", "max_candidate_area_frac"],
+      "required": ["signal", "fuse_channels", "zscore", "white_tophat", "cell_grid", "min_candidate_area_frac", "max_candidate_area_frac"],
       "properties": {
         "signal": {
           "type": "string",
@@ -156,8 +194,13 @@
         },
         "fuse_channels": {
           "type": "array",
-          "description": "Channels OR-fused into the candidate mask. 'otsu' is always computed and recorded but unreliable at this contrast, so it is omitted from the default fusion (ADR-0003). 'patchcore' is off by default (expensive; opt-in for research).",
-          "items": {"type": "string", "enum": ["zscore", "white_tophat", "otsu", "patchcore"]},
+          "description": "Channels OR-fused into the candidate mask. 'otsu' is always computed and recorded but unreliable at this contrast, so it is omitted from the default fusion (ADR-0003). 'cell_grid' is an opt-in solar-specific tile aggregation channel for weak warm cells and adjacent warm-cell groups. 'patchcore' is off by default (expensive; opt-in for research).",
+          "items": {
+            "anyOf": [
+              {"$ref": "#/$defs/coreScorer"},
+              {"$ref": "#/$defs/researchScorer"}
+            ]
+          },
           "minItems": 1
         },
         "zscore": {
@@ -177,11 +220,25 @@
             "thresh": {"type": "number", "minimum": 0, "maximum": 1, "description": "Top-hat response on the CLAHE layer [0,1] above which a pixel fires."}
           }
         },
+        "cell_grid": {
+          "type": "object",
+          "description": "Coarse cell/tile aggregation scorer. Approximates a cell grid inside each module bbox, compares each tile against neighbouring tiles, and is intended for weak warm cells and multi-cell clusters when true cell segmentation is unavailable.",
+          "additionalProperties": false,
+          "required": ["target_tile_px", "min_tiles_per_axis", "max_rows", "max_cols", "z_thresh"],
+          "properties": {
+            "target_tile_px": {"type": "integer", "minimum": 2, "description": "Target tile size in pixels used to approximate cell-like regions inside a module."},
+            "min_tiles_per_axis": {"type": "integer", "minimum": 2, "description": "Minimum number of tiles along each module axis."},
+            "max_rows": {"type": "integer", "minimum": 2, "description": "Maximum tile rows per module."},
+            "max_cols": {"type": "integer", "minimum": 2, "description": "Maximum tile columns per module."},
+            "z_thresh": {"type": "number", "exclusiveMinimum": 0, "description": "Neighbour-relative tile z-score above which a tile is flagged hot."}
+          }
+        },
         "patchcore": {
           "type": "object",
           "description": "Thin PatchCore-style memory-bank scorer (design §1 score). Off-by-default. Extracts raw-pixel patches from the panel area, builds a randomly-subsampled memory bank, and flags positions whose nearest-bank-patch L2 distance exceeds a normalised threshold.",
           "additionalProperties": false,
           "properties": {
+            "bank_path": {"type": ["string", "null"], "description": "Path to a PatchCore memory-bank .npz file built from mostly normal panel patches via `thermal-anomaly patchcore-build`. When null, the scorer warns and skips PatchCore scoring."},
             "patch_size": {"type": "integer", "minimum": 2, "description": "Square patch side length in pixels."},
             "bank_size": {"type": "integer", "minimum": 1, "description": "Maximum number of randomly-sampled patches kept in the memory bank."},
             "anomaly_thresh": {"type": "number", "minimum": 0, "maximum": 1, "description": "Normalised nearest-neighbour distance (0–1 after 99th-percentile scaling) above which a position is flagged anomalous."}
@@ -205,9 +262,10 @@
         "extent": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["hotspot_max_frac", "diffuse_max_frac", "band_aspect_min", "degraded_hotspot_max_frac", "degraded_region_max_frac"],
+          "required": ["hotspot_max_frac", "multi_hotspot_max_frac", "diffuse_max_frac", "band_aspect_min", "degraded_hotspot_max_frac", "degraded_region_max_frac"],
           "properties": {
             "hotspot_max_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Max candidate-area fraction of its module to read as a compact hot-spot."},
+            "multi_hotspot_max_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Max candidate-area fraction of its module to read as a multi-hotspot warm cluster before it becomes a diffuse-patch."},
             "diffuse_max_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Max module-area fraction for diffuse-patch / partial-band before it becomes module-wide."},
             "band_aspect_min": {"type": "number", "exclusiveMinimum": 0, "description": "Long/short aspect ratio at or above which a sub-module candidate is a partial-band."},
             "degraded_hotspot_max_frac": {"type": "number", "minimum": 0, "maximum": 1, "description": "Degraded mode (no module mask): max frame-area fraction read as hot-spot."},
@@ -341,6 +399,26 @@
         }
       }
     },
+    "research": {
+      "type": "object",
+      "description": "Optional research-only configuration attached to emitted manifests when experimental integrations are used.",
+      "additionalProperties": false,
+      "required": ["anomalib"],
+      "properties": {
+        "anomalib": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["model", "dataset_dir"],
+          "properties": {
+            "model": {"$ref": "#/$defs/researchScorer"},
+            "dataset_dir": {
+              "type": "string",
+              "description": "Dataset export directory used by the research anomalib run."
+            }
+          }
+        }
+      }
+    },
     "runtime": {
       "type": "object",
       "description": "Run-time execution controls for the local CLI pipeline.",
@@ -358,7 +436,7 @@
       "type": "object",
       "description": "Where run artifacts are written.",
       "additionalProperties": false,
-      "required": ["dir", "manifest_name", "cache_dir", "sample_count", "report_name", "csv_name", "detections_name"],
+      "required": ["dir", "manifest_name", "cache_dir", "sample_count", "report_name", "review_name", "csv_name", "detections_name"],
       "properties": {
         "dir": {
           "type": "string",
@@ -381,6 +459,10 @@
           "type": "string",
           "description": "Filename of the static self-contained HTML report written under the output dir."
         },
+        "review_name": {
+          "type": "string",
+          "description": "Filename of the full anomaly-review browse HTML page written under the output dir."
+        },
         "csv_name": {
           "type": "string",
           "description": "Filename of the per-detection CSV export written under the output dir."
@@ -391,5 +473,34 @@
         }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["research"]
+      },
+      "then": {
+        "properties": {
+          "score": {
+            "properties": {
+              "fuse_channels": {
+                "items": {"$ref": "#/$defs/researchScorer"}
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "score": {
+            "properties": {
+              "fuse_channels": {
+                "items": {"$ref": "#/$defs/coreScorer"}
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

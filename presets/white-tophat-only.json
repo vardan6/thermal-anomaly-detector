@@ -1,0 +1,6 @@
+{
+  "score": {
+    "signal": "faithful",
+    "fuse_channels": ["white_tophat"]
+  }
+}

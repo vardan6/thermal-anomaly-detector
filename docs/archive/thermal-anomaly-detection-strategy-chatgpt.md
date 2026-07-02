@@ -1,5 +1,34 @@
 # Thermal Anomaly Detection on Solar Panels
 
+> **⚠️ ARCHIVED — ChatGPT origin dump. Provenance and trust notes below.**
+>
+> - **Origin:** this is the original ChatGPT planning/research consolidation that
+>   seeded the project. Its file timestamp is **not reliable** (committed later
+>   than written); treat it as the *earliest*, rawest source, not a recent doc.
+> - **Status:** **superseded** for live decisions. Where it overlaps newer docs,
+>   the newer doc wins:
+>   - Anomaly types / method suitability → `docs/research/anomaly-taxonomy.md`
+>   - Method landscape & sources → `docs/research/anomaly-detection-method-survey.md`
+>   - Evaluation approach → `docs/research/evaluation-strategy.md`
+>   - Pipeline stages → `docs/pipeline-steps.md` (the **P1–P12** scheme and the
+>     branch-A/B/C "swap & sweep" framing below are **retired** — the pipeline
+>     now runs end-to-end, so the abstraction no longer applies).
+>   - **Ignore** the "Suggested Repository Structure" and "README Explanation
+>     Draft" sections — they describe a `src/…`/`configs/` layout that was never
+>     built (real layout is the `thermal_anomaly/` package + `config.json`).
+> - **Why kept (not deleted):** it is ChatGPT *research* and carries reasoning the
+>   distilled docs dropped. The one section that is uniquely cited and still
+>   load-bearing is **"Visual Analysis of the Attached Examples"** (direct read of
+>   the user's arrow-marked images) — extracted into `anomaly-taxonomy.md`.
+> - **⚠️ Conflict to double-check:** this doc rates **white top-hat**, **per-region
+>   Otsu**, and **PatchCore** as strong/useful detectors. The (unreviewed)
+>   empirical bakeoff in
+>   `docs/research/algorithm-bakeoff-runbook-recommendations.md` recommends
+>   **dropping all three** on this corpus. Neither side is confirmed: the bakeoff
+>   numbers were generated but **not yet manually reviewed**, and this research is
+>   a-priori. Reconcile before acting — do not silently let either override the
+>   other.
+
 ## Purpose
 
 This document consolidates the planning and technical decisions from the session about detecting anomalies on solar panels from rover-mounted thermal images. The dataset is small and unlabeled, approximately a few hundred thermal/RGB images, with overlapping frames captured from a moving rover. The best solution should therefore be explainable, robust on limited data, and not depend on heavy supervised training at the first stage.

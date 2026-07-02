@@ -4,9 +4,16 @@ rendered purely from the manifest object."""
 from __future__ import annotations
 
 import csv
+from pathlib import Path
 
 from thermal_anomaly.config import load_config
-from thermal_anomaly.report import write_csv, write_detections_json, write_html_report, write_outputs
+from thermal_anomaly.report import (
+    write_anomaly_review_html,
+    write_csv,
+    write_detections_json,
+    write_html_report,
+    write_outputs,
+)
 
 
 def _detection(det_id: str, bucket: str, score: float) -> dict:
@@ -22,6 +29,7 @@ def _detection(det_id: str, bucket: str, score: float) -> dict:
         "severity_score": score,
         "severity_bucket": bucket,
         "severity_axes": {"intensity": 2.0, "extent": 0.5},
+        "location_scope": "panel_only",
         "rgb_tag": "thermal_only",
         "rgb_paired": False,
         "maps_to": "Single hotspot (IEC: cell hotspot)",
@@ -45,6 +53,8 @@ def _manifest() -> dict:
                 "manifest_name": "run.json",
                 "csv_name": "detections.csv",
                 "detections_name": "detections.json",
+                "report_name": "report.html",
+                "review_name": "anomaly-review.html",
             }
         },
         "counts": {
@@ -59,6 +69,7 @@ def _manifest() -> dict:
         "frames": [
             {
                 "frame_id": "t/0001", "status": "ok",
+                "thermal_path": "thermal/0001.png",
                 "profile": {"readable": True, "worst_grade": "good"},
                 "artifacts": {
                     "detection_overlay_png": "score/t__0001_detections.png",
@@ -71,6 +82,7 @@ def _manifest() -> dict:
             },
             {
                 "frame_id": "t/0002", "status": "ok",
+                "thermal_path": "thermal/0002.png",
                 "profile": {"readable": True, "worst_grade": "poor"},
                 "detections": [],
             },
@@ -90,6 +102,7 @@ def test_write_csv_has_header_rows_and_flattened_columns(tmp_path):
     assert "severity_axes.intensity" in header
     assert "channel_scores.zscore" in header
     assert "channel_hits.white_tophat" in header
+    assert "location_scope" in header
     assert rows[0]["bbox_px"] == "1;2;3;4"  # list flattened, not python repr
     assert rows[0]["severity_bucket"] == "high"
 
@@ -108,17 +121,36 @@ def test_write_detections_json_is_list_with_all_records(tmp_path):
 
 
 def test_write_html_report_is_self_contained_and_renders_data(tmp_path):
-    path = write_html_report(_manifest(), tmp_path, "report.html")
+    manifest = _manifest()
+    input_dir = tmp_path / "input"
+    rgb_dir = input_dir / "rgb"
+    thermal_dir = input_dir / "thermal"
+    rgb_dir.mkdir(parents=True)
+    thermal_dir.mkdir(parents=True)
+    (rgb_dir / "0001.jpg").write_bytes(b"rgb")
+    (thermal_dir / "0001.png").write_bytes(b"thermal-1")
+    (thermal_dir / "0002.png").write_bytes(b"thermal-2")
+    manifest["input_dir"] = str(input_dir)
+    manifest["frames"][0]["rgb_path"] = "rgb/0001.jpg"
+
+    path = write_html_report(manifest, tmp_path, "report.html")
     html = path.read_text(encoding="utf-8")
 
     assert "<!DOCTYPE html>" in html
     assert "run_20260624_000000_abc123" in html
     assert "score/t__0001_detections.png" in html  # overlay card link
+    assert "report_assets/rgb/t__0001.jpg" in html
+    assert "../input/" not in html
+    assert "Location scope" in html
+    assert "panel_only" in html
     assert "Single hotspot (IEC: cell hotspot)" in html  # detection row
     assert "sharpness graded poor" in html  # warning surfaced
+    assert 'href="report_assets/thermal/t__0002.png"' in html
     assert 'href="run.json"' in html
     assert 'href="detections.csv"' in html
     assert 'href="detections.json"' in html
+    assert (tmp_path / Path("report_assets/rgb/t__0001.jpg")).read_bytes() == b"rgb"
+    assert (tmp_path / Path("report_assets/thermal/t__0002.png")).read_bytes() == b"thermal-2"
 
 
 def test_write_html_report_caps_large_card_and_detection_sections(tmp_path):
@@ -129,6 +161,7 @@ def test_write_html_report_caps_large_card_and_detection_sections(tmp_path):
         manifest["frames"].append({
             "frame_id": frame_id,
             "status": "ok",
+            "thermal_path": f"thermal/{idx:04d}.png",
             "profile": {"readable": True, "worst_grade": "good"},
             "artifacts": {"detection_overlay_png": f"score/{idx:04d}.png"},
             "detections": [_detection(f"{idx:04d}/m000/d00", "high", float(1000 - idx))],
@@ -144,9 +177,109 @@ def test_write_html_report_caps_large_card_and_detection_sections(tmp_path):
     html = path.read_text(encoding="utf-8")
 
     assert html.count('class="card"') == 24
-    assert html.count('<tr>') == 501  # header + capped rows
+    assert html.count('data-location-scope=') == 500
     assert "Showing first 24 frame cards." in html
     assert "Showing top 500 detections by severity score." in html
+
+
+def test_write_html_report_renders_scope_filter_and_scope_rows(tmp_path):
+    manifest = _manifest()
+    manifest["frames"][0]["detections"][1]["location_scope"] = "outside_panel_scope"
+
+    path = write_html_report(manifest, tmp_path, "report.html")
+    html = path.read_text(encoding="utf-8")
+
+    assert 'id="scope-filter"' in html
+    assert 'data-location-scope="panel_only"' in html
+    assert 'data-location-scope="outside_panel_scope"' in html
+
+
+def test_write_anomaly_review_html_renders_full_browse_page(tmp_path):
+    manifest = _manifest()
+    input_dir = tmp_path / "input"
+    rgb_dir = input_dir / "rgb"
+    thermal_dir = input_dir / "thermal"
+    rgb_dir.mkdir(parents=True)
+    thermal_dir.mkdir(parents=True)
+    (rgb_dir / "0001.jpg").write_bytes(b"rgb")
+    (thermal_dir / "0001.png").write_bytes(b"thermal-1")
+    (thermal_dir / "0002.png").write_bytes(b"thermal-2")
+    manifest["input_dir"] = str(input_dir)
+    manifest["frames"][0]["rgb_path"] = "rgb/0001.jpg"
+    manifest["frames"][0]["detections"][1]["location_scope"] = "outside_panel_scope"
+
+    path = write_anomaly_review_html(manifest, tmp_path, "anomaly-review.html")
+    html = path.read_text(encoding="utf-8")
+
+    assert "Browse anomalies by frame first" in html
+    assert 'href="report.html"' in html
+    assert 'href="run.json"' in html
+    assert 'href="detections.csv"' in html
+    assert 'href="detections.json"' in html
+    assert 'data-frame-id="t/0001"' in html
+    assert 'data-detection-id="t__0001/m000/d00"' in html
+    assert 'id="selected-detection"' in html
+    assert 'id="prev-detection"' in html
+    assert 'id="next-detection"' in html
+    assert 'id="copy-deeplink"' in html
+    assert 'id="visible-frames-pill"' in html
+    assert 'id="visible-detections-pill"' in html
+    assert 'id="frame-match-pill"' in html
+    assert 'id="table-empty"' in html
+    assert "Use <code>J</code>/<code>K</code> or arrow keys to move anomaly-by-anomaly." in html
+    assert 'data-row-deeplink="#frame=t/0001&detection=t__0001/m000/d00"' in html
+    assert "const detectionDetails =" in html
+    assert "window.addEventListener('keydown', (event) => {" in html
+    assert "updateFlowSummary();" in html
+    assert "window.addEventListener('hashchange', applyHashSelection);" in html
+    assert 'data-location-scope="outside_panel_scope"' in html
+    assert "report_assets/rgb/t__0001.jpg" in html
+    assert "score/t__0001_detections.png" in html
+    assert (tmp_path / Path("report_assets/thermal/t__0002.png")).read_bytes() == b"thermal-2"
+
+
+def test_write_html_report_shows_worst_five_warning_frames_and_full_table(tmp_path):
+    manifest = _manifest()
+    input_dir = tmp_path / "input"
+    thermal_dir = input_dir / "thermal"
+    thermal_dir.mkdir(parents=True)
+    manifest["input_dir"] = str(input_dir)
+    manifest["warnings"] = []
+    manifest["frames"] = []
+    for idx in range(6):
+        frame_id = f"t/{idx:04d}"
+        (thermal_dir / f"{idx:04d}.png").write_bytes(f"thermal-{idx}".encode())
+        manifest["frames"].append({
+            "frame_id": frame_id,
+            "status": "ok",
+            "thermal_path": f"thermal/{idx:04d}.png",
+            "profile": {"readable": True, "worst_grade": "poor"},
+            "detections": [],
+        })
+        manifest["warnings"].extend([
+            {
+                "frame_id": frame_id,
+                "stage": "profile",
+                "metric": "sharpness",
+                "grade": "poor",
+                "message": f"sharpness graded poor ({idx})",
+            },
+            {
+                "frame_id": frame_id,
+                "stage": "profile",
+                "metric": "contrast",
+                "grade": "poor",
+                "message": f"contrast graded poor ({idx})",
+            },
+        ])
+
+    path = write_html_report(manifest, tmp_path, "report.html")
+    html = path.read_text(encoding="utf-8")
+
+    assert "Showing worst 5 warning frames." in html
+    assert "Show full warning table" in html
+    assert html.count('class="warn-thumb"') == 5
+    assert html.count('href="report_assets/thermal/') >= 6
 
 
 def test_write_outputs_uses_config_names(tmp_path):
@@ -156,4 +289,10 @@ def test_write_outputs_uses_config_names(tmp_path):
     assert outputs["csv"].name == config["output"]["csv_name"]
     assert outputs["detections_json"].name == config["output"]["detections_name"]
     assert outputs["report"].name == config["output"]["report_name"]
-    assert outputs["csv"].exists() and outputs["detections_json"].exists() and outputs["report"].exists()
+    assert outputs["review"].name == config["output"]["review_name"]
+    assert (
+        outputs["csv"].exists()
+        and outputs["detections_json"].exists()
+        and outputs["report"].exists()
+        and outputs["review"].exists()
+    )

@@ -7,7 +7,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from thermal_anomaly.cli import DEFAULT_VARIANT_ID, Variant, _print_timing_summary, _process_frames
+from thermal_anomaly.cli import (
+    DEFAULT_VARIANT_ID,
+    Variant,
+    _print_timing_summary,
+    _process_frames,
+    _sample_frame_indices,
+)
 from thermal_anomaly.config import load_config
 from thermal_anomaly.loader import ThermalFrame
 
@@ -54,6 +60,13 @@ def test_load_config_exposes_runtime_process_count():
     assert config["runtime"]["process_count"] == 4
 
 
+def test_sample_frame_indices_spreads_samples_across_run():
+    assert _sample_frame_indices(0, 6) == set()
+    assert _sample_frame_indices(3, 6) == {0, 1, 2}
+    assert _sample_frame_indices(6, 1) == {0}
+    assert _sample_frame_indices(6, 3) == {0, 2, 5}
+
+
 def test_process_frames_parallel_branch_merges_results_in_input_order(tmp_path, monkeypatch):
     frames = [
         _write_frame(tmp_path / "f1.png", "t/0001", _scene(1)),
@@ -86,6 +99,31 @@ def test_process_frames_parallel_branch_merges_results_in_input_order(tmp_path, 
     assert all(w["frame_id"] in {"t/0001", "t/0002"} for w in warnings)
     assert [record["frame_id"] for record in variant.records] == ["t/0001", "t/0002"]
     assert len(variant.records) == 2
+
+
+def test_process_frames_writes_artifacts_for_spread_sample(tmp_path):
+    frames = [
+        _write_frame(tmp_path / "f1.png", "t/0001", _scene(1)),
+        _write_frame(tmp_path / "f2.png", "t/0002", _scene(2)),
+        _write_frame(tmp_path / "f3.png", "t/0003", _scene(3)),
+    ]
+    config = load_config()
+    config["runtime"]["process_count"] = 1
+    variant = Variant(DEFAULT_VARIANT_ID, list(config["score"]["fuse_channels"]), tmp_path / "out")
+    variant.out_dir.mkdir(parents=True, exist_ok=True)
+
+    _process_frames(
+        frames,
+        tmp_path,
+        config,
+        [variant],
+        tmp_path / "cache",
+        sample_count=2,
+    )
+
+    assert "artifacts" in variant.records[0]
+    assert "artifacts" not in variant.records[1]
+    assert "artifacts" in variant.records[2]
 
 
 def test_print_timing_summary_labels_parallel_stage_numbers_as_worker_seconds(capsys):

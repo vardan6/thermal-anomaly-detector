@@ -71,6 +71,7 @@ def _make_sweep_frame(h: int = 60, w: int = 80) -> SweepFrame:
     module = MagicMock()
     module.bbox = (5, 5, w - 10, h - 10)
     module.module_id = "m0"
+    module.mask = np.ones((h, w), dtype=bool)
 
     seg = MagicMock()
     seg.modules = [module]
@@ -105,6 +106,7 @@ def _make_frame_and_config() -> tuple[SweepFrame, dict[str, Any]]:
     module = MagicMock()
     module.bbox = (5, 5, w - 10, h - 10)
     module.module_id = "m0"
+    module.mask = np.ones((h, w), dtype=bool)
 
     seg = MagicMock()
     seg.modules = [module]

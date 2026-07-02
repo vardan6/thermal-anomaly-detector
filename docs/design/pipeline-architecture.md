@@ -46,21 +46,41 @@ halts; a single undecodable frame is logged-and-skipped, never the batch.
 - Must mask inter-module gaps/framing as non-panel.
 - **Detection never requires segmentation**: low confidence → full-frame
   **degraded mode** (sliding-window `local_context`), reported via a flag.
+- **Per-module polygon geometry (planned, ADR-0008).** Panels are ground-oblique
+  → **trapezoid/quadrilateral**, not axis-aligned. After mask fusion, fit a
+  4-corner quad per component (`minAreaRect`/`approxPolyDP`; ref = min-perimeter
+  enclosing quad), accept only `IoU(mask, quad) ≥ 0.9`, and gate scoring on a
+  **rasterized polygon mask** instead of bbox. `Module` carries the polygon (bbox
+  becomes a derived field). **Border excluded** by insetting the quad a config
+  margin; the full-minus-inset band is reserved for a future **edge-anomaly** type.
+  **Border-clipped (partial) panels are skipped** — overlapping capture means each
+  panel is whole in some frame, so cross-frame recovery is §8's job, not partial
+  reconstruction. Classical-first; SAM (zero-shot, box-prompted) is the label-free
+  fallback. Optional perspective rectification (`warpPerspective`) sets up a future
+  true cell grid. Rationale + libraries: `docs/research/panel-segmentation-geometry.md`.
 
 ### score `[NOW]`
 - `Scorer` interface (mirrors `PanelSegmenter`). **Default ensemble** = robust
   z-score (MAD, two—no: **upper-tail/hot only**) + white top-hat + per-region
   Otsu, **multi-scale by construction**. **Hot/one-sided** (ADR-0003): no cold
   channel — dark streaks are benign here and a black top-hat would manufacture FPs.
+- **Solar-specific optional scorer `[NOW]`**: `cell_grid` tile aggregation inside
+  each segmented module bbox. It approximates a cell grid when true cell
+  segmentation is unavailable and is aimed at **mild warm cells** and
+  **multi-cell warm clusters** that global blob scoring can miss.
 - **Panel-gating mandatory**: candidates must lie on segmented panel area; bright
   off-panel / non-panel objects are suppressed. One code path over
   module-or-full-frame `local_context`.
 - **Fusion = OR, per-channel scores recorded** (high recall, filter later).
 - Dimensionless score works for relative `[NOW]` and radiometric `[FUTURE-DATA]`.
 - **Advanced backend `[NOW]`, thin, off-by-default**: PatchCore-style memory bank
-  from normal-panel patches (assumption matches positive-scarce data). Prefer the
-  `anomalib` library when this is fleshed out. Saliency / region-growing =
-  `[FUTURE-DATA]` adapters; autoencoder = `[FUTURE-IDEA]`.
+  from normal-panel patches (assumption matches positive-scarce data). A
+  stronger **research-only anomalib path** now exists as a sibling CLI flow:
+  segmented panel/module crops export to anomalib `Folder` layout, anomalib
+  PatchCore / PaDiM train and predict there, and the results are converted back
+  into this project's `run.json` / `detections.json` contract for comparison.
+  Saliency / region-growing = `[FUTURE-DATA]` adapters; autoencoder =
+  `[FUTURE-IDEA]`.
 
 ### characterize `[NOW]`
 - Attach attributes, do **not** hard-classify:
@@ -83,6 +103,34 @@ halts; a single undecodable frame is logged-and-skipped, never the batch.
   per-frame overlay cards, sortable detection table. Assets folder + relative
   links by default; optional single-file base64 mode.
 - Deferred (round 2): variant comparison grid + method scorecard (same template).
+
+### pipeline-demo `[NOW]`
+- A sibling CLI mode for **single-image pipeline inspection/debugging**:
+  `thermal-anomaly pipeline-demo --input <image> --out <dir>`.
+- **Must execute the same stage entry points as `run`** (`profile_frame →
+  preprocess_frame → segment_frame → score_frame → characterize_frame`). The
+  mode is a thin wrapper around the real pipeline path, not a second demo-only
+  implementation.
+- **Must honor the same resolved method/variant choices as `run`** for any
+  stage where `run` exposes selectable algorithms/options (today that is the
+  scoring method / fused-channel surface; future selectable stages inherit the
+  same rule). The demo command may restrict only options that have a real,
+  unsolved conflict with single-image inspection or static rendering, but it
+  must not hardcode a different algorithm path for the chosen execution and it
+  must make any exclusions explicit.
+- **Observability comes from optional stage-local tracing**, not recomputation.
+  Stage modules may emit sub-step trace events and artifacts while executing;
+  `run` passes no tracer, `pipeline-demo` passes a real collector.
+- **Trace contract**: one record per meaningful sub-step, carrying stage,
+  sub-step id/name, human description, rationale, scalar values, and optional
+  artifact paths. The HTML page is rendered from this trace artifact, so the
+  page cannot drift from the executed pipeline.
+- **Storage isolation**: demo outputs live under a separate root from normal
+  run outputs. Trace images/JSON/HTML must not collide with `run` artifacts or
+  sample-frame debug PNGs.
+- **Stage ownership of sub-steps**: the canonical list of sub-steps lives with
+  the stage implementation. If Stage 2-4 change, their trace emission changes
+  in the same module; do not maintain a second CLI-side list of sub-steps.
 
 ## 2. Research-platform / variant model `[NOW]` (co-equal deliverable)
 
@@ -131,6 +179,25 @@ Built now because each also serves the CLI; the app is *not* built now.
 | **Results manifest** (`run.json`: config used, frame list, artifact paths, counts, `status`, config identity fields) | output-browsing pages, polling |
 | **Per-detection records** (JSON/CSV, full schema, normalized bbox, thumbnail/crop) | anomaly browse + overlays |
 | **Structured warnings/errors** (profiler advisories, skipped frames as records) | UI surfaces issues |
+| **Pipeline trace manifest** (`pipeline-demo`: per-stage/per-sub-step values + artifact refs) | debug/inspection page over the real executed pipeline |
+
+Current contract shape:
+
+- **`run.json`** is the per-variant machine-readable source of truth: top-level
+  `run_id`, `variant_id`, `schema_version`, `status`, full effective `config`,
+  `config_hash`, optional `config_label`, run-level `counts`, `warnings`, and
+  `frames[]` with per-frame artifacts, stage summaries, and characterized
+  detections.
+- **Per-detection records** are exported both flat (`detections.json`,
+  `detections.csv`) and embedded under `frames[].detections` in `run.json`.
+  Shared fields include stable ids, `bbox_px`, `bbox_norm`, `polarity`,
+  `extent`, `location_scope`, `severity_score`, `severity_bucket`,
+  `severity_axes`, `channel_scores`, `rgb_tag`, `maps_to`,
+  `maps_to_heuristic`, and optional `low_confidence_taxonomy`.
+- **Detection-scope semantics** are part of the contract: `location_scope:
+  panel_only` means the hit was constrained to segmented panel area;
+  `outside_panel_scope` means segmentation degraded and full-frame fallback was
+  used, so downstream tooling must treat it as lower-confidence context.
 
 ## 6. Packaging & portability `[NOW]` (ADR-0007)
 

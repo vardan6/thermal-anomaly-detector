@@ -35,7 +35,7 @@ METHOD_KEYS: dict[str, str] = {
 # implemented=False so the column board can render a "research only" badge.
 # These are never selectable via --methods; they appear after schema methods.
 _RESEARCH_STUBS: dict[str, list[str]] = {
-    "score": ["autoencoder", "saliency"],
+    "score": ["anomalib_patchcore", "padim", "autoencoder", "saliency"],
     "segment": ["sam"],
 }
 
@@ -49,6 +49,19 @@ _CONSTRAINT_KEYS = (
     "minItems",
     "maxItems",
 )
+
+
+def _enum_values(schema: dict[str, Any]) -> list[str]:
+    """Read method enums from either a direct enum or the schema's first-class refs."""
+    items = schema.get("items", {})
+    if "enum" in items:
+        return list(items["enum"])
+    for branch in items.get("anyOf", []):
+        ref = branch.get("$ref")
+        if ref == "#/$defs/coreScorer":
+            defs = load_schema().get("$defs", {})
+            return list(defs.get("coreScorer", {}).get("enum", []))
+    return []
 
 
 def _leaf_param(path: str, prop: dict[str, Any], default: Any) -> dict[str, Any]:
@@ -99,14 +112,15 @@ def method_choices(step: str) -> list[str]:
     """Every selectable method name for a method-bearing step (the schema enum) —
     the authoritative choice list for `--methods` validation and the column board."""
     key = METHOD_KEYS[step]
-    return list(load_schema()["properties"][step]["properties"][key]["items"]["enum"])
+    schema = load_schema()["properties"][step]["properties"][key]
+    return _enum_values(schema)
 
 
 def _step_methods(step: str, step_schema: dict[str, Any], step_config: dict[str, Any]) -> list[dict[str, Any]]:
     """Selectable methods for a method-bearing step, with default-on and implemented state.
     Schema methods are implemented=True; research stubs are implemented=False."""
     key = METHOD_KEYS[step]
-    enum = step_schema["properties"][key].get("items", {}).get("enum", [])
+    enum = _enum_values(step_schema["properties"][key])
     enabled = set(step_config.get(key, []))
     methods = [
         {"name": name, "enabled_by_default": name in enabled, "implemented": True}

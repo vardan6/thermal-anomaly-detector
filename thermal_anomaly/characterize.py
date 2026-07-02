@@ -5,9 +5,10 @@ Each hot candidate becomes a `Detection` carrying:
 
 - ``polarity: hot`` (single channel — ADR-0003).
 - **extent bucket**, geometry-derived from the module mask (fractional area +
-  aspect, no literals): ``hot-spot`` / ``diffuse-patch`` / ``partial-band`` /
-  ``module-wide``. Degraded context (no module mask) → ``hot-spot`` / ``region``
-  / ``large-region`` by absolute frame-area fraction + ``low_confidence_taxonomy``.
+  aspect, no literals): ``hot-spot`` / ``multi-hotspot`` / ``diffuse-patch`` /
+  ``partial-band`` / ``module-wide``. Degraded context (no module mask) →
+  ``hot-spot`` / ``region`` / ``large-region`` by absolute frame-area fraction +
+  ``low_confidence_taxonomy``.
 - **severity** (ADR-0001): continuous ``intensity^a × extent^b`` (intensity =
   peak local z, dominant), bucketed ``low`` / ``med`` / ``high`` via **corpus
   percentile cut-points** (config override) — a run-level pass, since the cut
@@ -37,6 +38,8 @@ from .segment import SegmentationResult
 POLARITY = "hot"  # single channel (ADR-0003)
 RGB_TAG_DEFAULT = "thermal_only"  # fallback when no RGB pair or decode fails
 RGB_TAG_VISIBLE = "visible_in_both"
+LOCATION_SCOPE_PANEL = "panel_only"
+LOCATION_SCOPE_OUTSIDE = "outside_panel_scope"
 
 
 def _rgb_visibility(rgb_path: Path, bbox_px: tuple[int, int, int, int], threshold: float) -> bool:
@@ -77,6 +80,7 @@ class Detection:
     extent: str
     severity_score: float
     severity_axes: dict[str, float]
+    location_scope: str
     rgb_tag: str
     rgb_paired: bool
     maps_to: str
@@ -99,6 +103,7 @@ class Detection:
             "severity_score": round(self.severity_score, 4),
             "severity_bucket": severity_bucket,
             "severity_axes": {k: round(v, 4) for k, v in self.severity_axes.items()},
+            "location_scope": self.location_scope,
             "rgb_tag": self.rgb_tag,
             "rgb_paired": self.rgb_paired,
             "maps_to": self.maps_to,
@@ -131,6 +136,8 @@ def _extent_bucket(
         return "partial-band", False
     if frac <= float(e["hotspot_max_frac"]):
         return "hot-spot", False
+    if frac <= float(e["multi_hotspot_max_frac"]):
+        return "multi-hotspot", False
     if frac <= float(e["diffuse_max_frac"]):
         return "diffuse-patch", False
     return "module-wide", False
@@ -172,6 +179,7 @@ def characterize_frame(
             rgb_tag = RGB_TAG_VISIBLE
         else:
             rgb_tag = RGB_TAG_DEFAULT
+        location_scope = LOCATION_SCOPE_OUTSIDE if scored.degraded else LOCATION_SCOPE_PANEL
         detections.append(
             Detection(
                 detection_id=f"{safe_frame}/{cand.module_id}/d{index:02d}",
@@ -184,6 +192,7 @@ def characterize_frame(
                 extent=extent,
                 severity_score=score,
                 severity_axes=axes,
+                location_scope=location_scope,
                 rgb_tag=rgb_tag,
                 rgb_paired=frame.has_rgb,
                 maps_to=cfg["maps_to"].get(extent, extent),

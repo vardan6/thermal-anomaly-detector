@@ -13,6 +13,9 @@ run over the segmented panel area, never the whole brightest frame.
 - ``otsu`` — per-region Otsu, **recorded but not fused by default** (ADR-0003:
   unreliable at this contrast; a parameter-free anti-overfit hedge kept for the
   comparison harness, gated behind ``fuse_channels``).
+- ``cell_grid`` — module-local cell/tile aggregation: coarse cell-like tiles are
+  compared against neighbouring tiles so weak warm cells and multi-cell clusters
+  survive even when their edges are blurry.
 
 Channels are **OR-fused** over the configured ``fuse_channels`` and intersected
 with the panel mask (**gating is mandatory**); per-channel scores are recorded on
@@ -24,7 +27,9 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
+import warnings
 
 import cv2
 import numpy as np
@@ -68,6 +73,35 @@ class ScoredFrame:
         }
 
 
+ScoreTraceFn = Callable[[dict[str, Any]], None]
+
+
+def _emit_trace(
+    tracer: ScoreTraceFn | None,
+    *,
+    step_id: str,
+    name: str,
+    description: str,
+    rationale: str,
+    values: dict[str, Any],
+    artifacts: dict[str, np.ndarray] | None = None,
+) -> None:
+    """Emit one stage-owned trace record when a demo collector is attached."""
+    if tracer is None:
+        return
+    tracer(
+        {
+            "stage": "score",
+            "step_id": step_id,
+            "name": name,
+            "description": description,
+            "rationale": rationale,
+            "values": values,
+            "artifacts": artifacts or {},
+        }
+    )
+
+
 class Scorer(ABC):
     """Interface mirrored from `PanelSegmenter` (design §1). Backends self-describe
     via ``name`` so the future capabilities manifest/registry can enumerate them."""
@@ -82,10 +116,8 @@ class Scorer(ABC):
 
 
 def _module_pixels(signal: np.ndarray, panel: np.ndarray, module: Module) -> tuple[np.ndarray, np.ndarray]:
-    """Boolean region mask (panel ∩ module bbox) and the signal sample within it."""
-    x, y, w, h = module.bbox
-    region = np.zeros(signal.shape, dtype=bool)
-    region[y : y + h, x : x + w] = panel[y : y + h, x : x + w]
+    """Boolean region mask for one module face and the signal sample within it."""
+    region = np.asarray(module.face_mask, dtype=bool) & panel
     return region, signal[region]
 
 
@@ -148,6 +180,88 @@ class OtsuScorer(Scorer):
         return hit, score
 
 
+class CellGridScorer(Scorer):
+    """Coarse cell/tile aggregation for weak cell-shaped warm anomalies.
+
+    The current segmentation stage does not recover true cell boundaries, so this
+    scorer approximates a cell grid with adaptive tiles inside each module bbox,
+    then scores each tile against its immediate neighbours. This preserves the
+    core solar-specific idea from the research docs without pretending we have a
+    geometrically exact cell layout.
+    """
+
+    name = "cell_grid"
+
+    def channel(self, pre, seg, cfg):
+        c = cfg["cell_grid"]
+        signal = _signal(pre, cfg)
+        hit = np.zeros(signal.shape, dtype=bool)
+        score = np.zeros(signal.shape, dtype=np.float32)
+
+        target_tile_px = max(int(c["target_tile_px"]), 2)
+        min_tiles = max(int(c["min_tiles_per_axis"]), 2)
+        max_rows = max(int(c["max_rows"]), min_tiles)
+        max_cols = max(int(c["max_cols"]), min_tiles)
+        z_thresh = float(c["z_thresh"])
+
+        for module in seg.modules:
+            x, y, w, h = module.bbox
+            if w < 2 or h < 2:
+                continue
+            rows = min(max(int(round(h / target_tile_px)), min_tiles), max_rows)
+            cols = min(max(int(round(w / target_tile_px)), min_tiles), max_cols)
+            y_edges = np.linspace(y, y + h, rows + 1, dtype=int)
+            x_edges = np.linspace(x, x + w, cols + 1, dtype=int)
+            tile_means = np.full((rows, cols), np.nan, dtype=np.float32)
+
+            for r in range(rows):
+                for c_idx in range(cols):
+                    y0, y1 = int(y_edges[r]), int(y_edges[r + 1])
+                    x0, x1 = int(x_edges[c_idx]), int(x_edges[c_idx + 1])
+                    if y1 <= y0 or x1 <= x0:
+                        continue
+                    region = module.face_mask[y0:y1, x0:x1]
+                    if not region.any():
+                        continue
+                    tile_means[r, c_idx] = float(signal[y0:y1, x0:x1][region].mean())
+
+            if np.isfinite(tile_means).sum() < 2:
+                continue
+
+            for r in range(rows):
+                for c_idx in range(cols):
+                    center = tile_means[r, c_idx]
+                    if not np.isfinite(center):
+                        continue
+                    r0, r1 = max(0, r - 1), min(rows, r + 2)
+                    c0, c1 = max(0, c_idx - 1), min(cols, c_idx + 2)
+                    neigh = tile_means[r0:r1, c0:c1].ravel()
+                    neigh = neigh[np.isfinite(neigh)]
+                    if neigh.size < 2:
+                        continue
+                    neigh = neigh[neigh != center] if neigh.size > 1 else neigh
+                    if neigh.size == 0:
+                        continue
+                    median = float(np.median(neigh))
+                    mad = float(np.median(np.abs(neigh - median)))
+                    scale = mad if mad > 1e-6 else max(float(np.std(neigh)), 1e-6)
+                    tile_z = max((center - median) / scale, 0.0)
+
+                    y0, y1 = int(y_edges[r]), int(y_edges[r + 1])
+                    x0, x1 = int(x_edges[c_idx]), int(x_edges[c_idx + 1])
+                    region = module.face_mask[y0:y1, x0:x1]
+                    if not region.any():
+                        continue
+                    score[y0:y1, x0:x1] = np.maximum(
+                        score[y0:y1, x0:x1],
+                        np.where(region, tile_z, 0.0).astype(np.float32),
+                    )
+                    if tile_z >= z_thresh:
+                        hit[y0:y1, x0:x1] |= region
+
+        return hit, score
+
+
 class PatchCoreScorer(Scorer):
     """Thin PatchCore-style memory-bank scorer (design §1 score, off-by-default).
 
@@ -160,11 +274,88 @@ class PatchCoreScorer(Scorer):
 
     name = "patchcore"
 
+    def __init__(self) -> None:
+        self._bank_cache: dict[tuple[str, int], np.ndarray | None] = {}
+        self._warned_keys: set[str] = set()
+
+    def _warn_once(self, key: str, message: str) -> None:
+        if key in self._warned_keys:
+            return
+        self._warned_keys.add(key)
+        warnings.warn(message, RuntimeWarning, stacklevel=3)
+
+    def _load_bank(self, bank_path: str | None, patch_size: int) -> np.ndarray | None:
+        if not bank_path:
+            self._warn_once(
+                "missing-bank-path",
+                "PatchCore scorer disabled: score.patchcore.bank_path is not configured; "
+                "run 'thermal-anomaly patchcore-build' and set that path to enable PatchCore scoring.",
+            )
+            return None
+
+        path = Path(bank_path).expanduser()
+        key = (str(path), patch_size)
+        if key in self._bank_cache:
+            return self._bank_cache[key]
+
+        try:
+            loaded = np.load(path, allow_pickle=False)
+        except (OSError, ValueError) as exc:
+            self._warn_once(
+                f"bank-load:{path}",
+                f"PatchCore scorer disabled: could not load bank '{path}': {exc}",
+            )
+            self._bank_cache[key] = None
+            return None
+
+        try:
+            if isinstance(loaded, np.ndarray):
+                bank = loaded
+                saved_patch_size = None
+            else:
+                if "patches" not in loaded:
+                    self._warn_once(
+                        f"bank-format:{path}",
+                        f"PatchCore scorer disabled: bank '{path}' does not contain a 'patches' array.",
+                    )
+                    self._bank_cache[key] = None
+                    return None
+                bank = loaded["patches"]
+                saved_patch_size = int(loaded["patch_size"]) if "patch_size" in loaded else None
+        finally:
+            if hasattr(loaded, "close"):
+                loaded.close()
+
+        bank = np.asarray(bank, dtype=np.float32)
+        expected_dim = patch_size * patch_size
+        if bank.ndim != 2 or bank.shape[0] == 0 or bank.shape[1] != expected_dim:
+            self._warn_once(
+                f"bank-shape:{path}:{patch_size}",
+                "PatchCore scorer disabled: bank "
+                f"'{path}' has incompatible patch data; expected shape (n, {expected_dim}) "
+                f"for patch_size={patch_size}, got {tuple(bank.shape)}.",
+            )
+            self._bank_cache[key] = None
+            return None
+        if saved_patch_size is not None and saved_patch_size != patch_size:
+            self._warn_once(
+                f"bank-patch-size:{path}:{patch_size}",
+                f"PatchCore scorer disabled: bank '{path}' was built with patch_size={saved_patch_size}, "
+                f"but score.patchcore.patch_size={patch_size}.",
+            )
+            self._bank_cache[key] = None
+            return None
+
+        self._bank_cache[key] = bank
+        return bank
+
     def channel(self, pre, seg, cfg):
         c = cfg.get("patchcore", {})
         patch_size = int(c.get("patch_size", 8))
-        bank_size = int(c.get("bank_size", 256))
         thresh = float(c.get("anomaly_thresh", 0.5))
+        bank = self._load_bank(c.get("bank_path"), patch_size)
+        if bank is None:
+            return np.zeros(pre.faithful.shape, dtype=bool), np.zeros(pre.faithful.shape, dtype=np.float32)
 
         signal = _signal(pre, cfg)
         h, w = signal.shape
@@ -188,11 +379,6 @@ class PatchCoreScorer(Scorer):
             return np.zeros(signal.shape, dtype=bool), np.zeros(signal.shape, dtype=np.float32)
 
         patches_arr = np.array(patches, dtype=np.float32)
-        rng = np.random.default_rng(42)
-        n = len(patches_arr)
-        idx = rng.choice(n, size=min(bank_size, n), replace=False)
-        bank = patches_arr[idx]
-
         nn_dists = cdist(patches_arr, bank, metric="euclidean").min(axis=1)
         p99 = float(np.percentile(nn_dists, 99))
         norm = np.clip(nn_dists / p99, 0.0, 1.0) if p99 > 0 else np.zeros_like(nn_dists)
@@ -212,7 +398,8 @@ class PatchCoreScorer(Scorer):
 
 
 _BACKENDS: dict[str, Scorer] = {
-    b.name: b for b in (ZScoreScorer(), WhiteTopHatScorer(), OtsuScorer(), PatchCoreScorer())
+    b.name: b
+    for b in (ZScoreScorer(), WhiteTopHatScorer(), OtsuScorer(), CellGridScorer(), PatchCoreScorer())
 }
 
 # Lightweight backends always run (cheap enough to record even when not fused).
@@ -225,13 +412,14 @@ def _signal(pre: PreprocessedFrame, cfg: dict[str, Any]) -> np.ndarray:
 
 
 def _module_for(centroid: tuple[int, int], modules: list[Module]) -> str:
-    """Module whose bbox contains the candidate centroid (panel-gating identity).
+    """Module whose polygon mask contains the centroid.
+
     When the centroid falls in an inter-module gap, pick the nearest module by
-    bbox-center distance instead of defaulting to modules[0]."""
+    bbox-center distance instead of defaulting to modules[0].
+    """
     cx, cy = centroid
     for m in modules:
-        x, y, w, h = m.bbox
-        if x <= cx < x + w and y <= cy < y + h:
+        if 0 <= cy < m.mask.shape[0] and 0 <= cx < m.mask.shape[1] and m.mask[cy, cx]:
             return m.module_id
     if not modules:
         return "full_frame"
@@ -242,7 +430,10 @@ def _module_for(centroid: tuple[int, int], modules: list[Module]) -> str:
 
 
 def score_frame(
-    pre: PreprocessedFrame, seg: SegmentationResult, config: dict[str, Any]
+    pre: PreprocessedFrame,
+    seg: SegmentationResult,
+    config: dict[str, Any],
+    tracer: ScoreTraceFn | None = None,
 ) -> ScoredFrame:
     """Run the configured channels, OR-fuse (panel-gated), and extract hot
     candidates with per-channel scores recorded (design §1, ADR-0003/0004)."""
@@ -258,11 +449,28 @@ def score_frame(
         if name not in _LIGHTWEIGHT and name not in fuse:
             continue  # skip expensive optional backends unless they are fused
         hits[name], scores[name] = backend.channel(pre, seg, cfg)
+        _emit_trace(
+            tracer,
+            step_id=f"channel_{name}",
+            name=f"Score channel: {name}",
+            description="Run one scoring channel and record both its score map and thresholded hit mask.",
+            rationale="The demo should expose which channels were actually computed for this variant before candidate fusion.",
+            values={
+                "channel": name,
+                "enabled_for_fusion": name in fuse,
+                "peak_score": round(float(scores[name].max()), 4),
+                "hit_fraction": round(float(hits[name].mean()), 4),
+            },
+            artifacts={"hit_mask": hits[name], "score_map": scores[name]},
+        )
 
     fused = np.zeros(pre.faithful.shape, dtype=bool)
+    fused_score = np.zeros(pre.faithful.shape, dtype=np.float32)
     for name in fuse:
         fused |= hits[name]
+        fused_score = np.maximum(fused_score, scores[name])
     fused &= seg.panel_mask  # gating is mandatory (ADR-0003)
+    fused_score = np.where(fused, fused_score, 0.0).astype(np.float32)
 
     z_map = scores["zscore"]
     n, labels, stats, centroids = cv2.connectedComponentsWithStats(
@@ -294,9 +502,19 @@ def score_frame(
             )
         )
 
-    return ScoredFrame(
+    result = ScoredFrame(
         frame_id=pre.frame_id,
         candidates=candidates,
         degraded=seg.degraded,
         fused_channels=fuse,
     )
+    _emit_trace(
+        tracer,
+        step_id="score_frame",
+        name="Fuse channel hits and extract candidates",
+        description="OR-fuse the resolved scorer channels inside the segmented panel mask and extract connected hot candidates.",
+        rationale="This final stage output is what characterize consumes, so the demo should expose the fused candidate map directly.",
+        values={**result.summary(), "computed_channels": list(scores)},
+        artifacts={"candidate_mask": fused, "fused_score_map": fused_score},
+    )
+    return result

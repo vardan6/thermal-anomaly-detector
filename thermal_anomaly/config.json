@@ -25,6 +25,12 @@
     "backends": ["intensity_band", "geometric"],
     "min_confidence": 0.3,
     "module_aspect_max": 6.0,
+    "module_geometry": {
+      "approx_epsilon_frac": 0.02,
+      "accept_iou": 0.9,
+      "face_inset_px": 2.0,
+      "skip_border_clipped": true
+    },
     "intensity_band": {
       "morph_kernel": 5,
       "min_module_area_frac": 0.002,
@@ -46,7 +52,15 @@
       "kernel": 9,
       "thresh": 0.18
     },
+    "cell_grid": {
+      "target_tile_px": 14,
+      "min_tiles_per_axis": 2,
+      "max_rows": 12,
+      "max_cols": 24,
+      "z_thresh": 2.5
+    },
     "patchcore": {
+      "bank_path": null,
       "patch_size": 8,
       "bank_size": 256,
       "anomaly_thresh": 0.5
@@ -58,6 +72,7 @@
     "rgb_cross_check_threshold": 15.0,
     "extent": {
       "hotspot_max_frac": 0.02,
+      "multi_hotspot_max_frac": 0.08,
       "diffuse_max_frac": 0.25,
       "band_aspect_min": 3.0,
       "degraded_hotspot_max_frac": 0.0005,
@@ -71,6 +86,7 @@
     },
     "maps_to": {
       "hot-spot": "Single hotspot (IEC: cell hotspot)",
+      "multi-hotspot": "Multi-cell warm cluster (IEC: clustered hotspot)",
       "diffuse-patch": "Diffuse warm patch (IEC: cell / PID)",
       "partial-band": "Partial bypass band (IEC: substring / bypass diode)",
       "module-wide": "Module-wide warming (IEC: module / connection)",
@@ -115,6 +131,7 @@
     "cache_dir": "outputs/cache",
     "sample_count": 6,
     "report_name": "report.html",
+    "review_name": "anomaly-review.html",
     "csv_name": "detections.csv",
     "detections_name": "detections.json"
   }

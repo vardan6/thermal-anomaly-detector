@@ -16,9 +16,12 @@ overlays, a per-detection CSV/JSON, and a self-contained HTML report.
 6. [Configuration](#6-configuration)
 7. [Presets](#7-presets)
 8. [Method comparison (`compare`)](#8-method-comparison-compare)
-9. [Capabilities manifest (`--describe`)](#9-capabilities-manifest---describe)
-10. [Common scenarios](#10-common-scenarios)
-11. [Troubleshooting](#11-troubleshooting)
+9. [Synthetic sensitivity testing (`inject`)](#9-synthetic-sensitivity-testing-inject)
+10. [Bakeoff workflow (`bakeoff`)](#10-bakeoff-workflow-bakeoff)
+11. [Pipeline demo (`pipeline-demo`)](#11-pipeline-demo-pipeline-demo)
+12. [Capabilities manifest (`--describe`)](#12-capabilities-manifest---describe)
+13. [Common scenarios](#13-common-scenarios)
+14. [Troubleshooting](#14-troubleshooting)
 
 ---
 
@@ -86,6 +89,7 @@ outputs/
   detections.json   # flat list of every detection
   detections.csv    # same, as spreadsheet-ready CSV
   report.html       # self-contained HTML report (open in any browser)
+  report_assets/    # copied sample RGBs used by report.html when present
   preprocess/       # debug signal PNGs for the first 6 frames
   segment/          # segmentation overlay PNGs
   score/            # detection overlay PNGs
@@ -163,6 +167,7 @@ downstream analysis. One row per detection.
 | `detection_id` | string | `frame_id/module_id/dNN` — stable, unique |
 | `frame_id` | string | Source frame |
 | `module_id` | string | Panel module the detection belongs to |
+| `location_scope` | string | `panel_only` or `outside_panel_scope` |
 | `extent` | string | Geometry-derived type (see table below) |
 | `severity_bucket` | string | `low` / `med` / `high` — corpus-relative |
 | `severity_score` | float | Continuous score (`intensity^1.0 × extent^0.25`) |
@@ -183,7 +188,11 @@ downstream analysis. One row per detection.
 | `region` | Degraded mode — no module mask, small area |
 | `large-region` | Degraded mode — large area |
 
-Detections in degraded mode carry `low_confidence_taxonomy: true`.
+`location_scope: panel_only` means the detection was constrained to segmented
+panel area. `location_scope: outside_panel_scope` means segmentation degraded
+and the detector fell back to full-frame context, so the hit is not safely
+restricted to panel area. These degraded detections also carry
+`low_confidence_taxonomy: true`.
 
 ### `report.html` — static HTML report
 
@@ -192,9 +201,12 @@ Open it in any browser. It shows:
 - Per-frame overlay cards (preprocess signal + detection boxes) for the
   first N sample frames
 - Detection table sorted by descending severity
+- A `Location scope` filter for `panel_only` vs `outside_panel_scope`
 
 The report links to the debug PNGs by relative path, so it must stay alongside
-the `preprocess/`, `segment/`, and `score/` subdirectories.
+the `preprocess/`, `segment/`, and `score/` subdirectories. When sampled RGB
+images exist, the report copies them under `report_assets/rgb/` so opening
+`report.html` from disk does not need to reach back into the input tree.
 
 ### Debug PNGs (first N frames)
 
@@ -237,6 +249,175 @@ thermal-anomaly compare --runs DIR [--out DIR]
   --runs DIR   Directory holding per-variant subdirs (each with run.json)
   --out  DIR   Output dir for comparison.json + comparison.html
                (default: same as --runs)
+```
+
+### `thermal-anomaly inject`
+
+Synthetic sensitivity sweep. The command preprocesses and segments the input
+frames, adds one artificial hotspot per frame at a panel-valid location, reruns
+scoring, and writes a `sensitivity_curve.json` summary. Use it when your corpus
+is normal-heavy and `compare` alone cannot tell you how weak an anomaly a method
+can still detect. For the deeper rationale, see
+[`docs/research/evaluation-strategy.md`](docs/research/evaluation-strategy.md#pillar-2--synthetic-anomaly-injection-the-only-real-recall-signal).
+
+```text
+thermal-anomaly inject --input DIR [--out DIR] [options]
+
+Required:
+  --input DIR         Images directory (same as `run --input`)
+
+Options:
+  --out DIR           Output dir for `sensitivity_curve.json`
+                      (default: config output.dir)
+  --config FILE       User config (JSON or YAML), merged over bundled defaults
+  --deltas LIST       Comma-separated injection amplitudes to sweep
+```
+
+### `thermal-anomaly bakeoff`
+
+Runs the current locked evaluation cycle in one command: multi-variant `run`,
+then `compare`, then one `inject` sweep per preset. This is the operator-facing
+entry point for the current top-method comparison work, not a generic workflow
+builder. It resumes by skipping expected artifacts that already exist unless
+`--force` is supplied. The artifact contract lives in
+[`docs/research/algorithm-bakeoff-runbook.md`](docs/research/algorithm-bakeoff-runbook.md).
+
+```text
+thermal-anomaly bakeoff --input DIR [--out DIR] [--force]
+
+Required:
+  --input DIR         Images directory for the bakeoff corpus
+
+Options:
+  --out DIR           Bakeoff output root
+                      (default: outputs/phase3-bakeoff)
+  --force             Rerun all bakeoff phases even if outputs already exist
+```
+
+### `thermal-anomaly patchcore-build`
+
+Builds the thin in-tree PatchCore memory bank from mostly normal frames so the
+`patchcore` scorer can be run later with `score.patchcore.bank_path`.
+
+```text
+thermal-anomaly patchcore-build --input DIR --out FILE [options]
+```
+
+Typical workflow:
+
+```bash
+uv run thermal-anomaly patchcore-build \
+  --input input/normal-frames \
+  --out artifacts/patchcore-normal-bank.npz
+
+uv run thermal-anomaly run \
+  --input input/inspection-frames \
+  --config patchcore-config.json
+```
+
+### `thermal-anomaly anomalib-export`
+
+Exports segmented panel crops into anomalib Folder layout (`dataset/`,
+`data.yaml`, and `export.json`) for external anomalib training or inspection.
+
+```text
+thermal-anomaly anomalib-export --input DIR --out DIR [options]
+```
+
+### `thermal-anomaly anomalib-run`
+
+Research-only anomalib PatchCore / PaDiM flow. This command exports segmented
+panel crops, runs anomalib train/predict, and writes normal project artifacts
+(`run.json`, `detections.json`, `report.html`) so `compare` can read them.
+
+```bash
+uv run --extra research thermal-anomaly anomalib-run \
+  --input input/site-A \
+  --out results/anomalib-patchcore \
+  --model patchcore
+```
+
+```text
+thermal-anomaly anomalib-run --input DIR --out DIR [options]
+
+Required:
+  --input DIR         Images directory of mostly-normal frames
+  --out DIR           Output dir for export/, workspace/, and run artifacts
+
+Options:
+  --model NAME        patchcore | padim   (default: patchcore)
+  --device DEVICE     cpu | auto          (default: cpu)
+  --config FILE       User config (JSON or YAML), merged over bundled defaults
+```
+
+### `thermal-anomaly pipeline-demo`
+
+Single-image pipeline inspection. Use this when a batch `report.html` tells you
+that something fired or got missed, but you need to see the real executed
+pipeline path for one frame instead of guessing from the summary artifacts.
+Unlike `run`, this is a debug/understanding surface: it writes a step-by-step
+trace page and the intermediate images behind it.
+
+Representative command:
+
+```bash
+uv run thermal-anomaly pipeline-demo \
+  --input input/task_images/92/thermal/tt/20260618_182627_567.png
+```
+
+Outputs:
+
+```
+outputs/pipeline-demo/
+  trace.json           # machine-readable stage/sub-step trace
+  pipeline-demo.html   # static page over the executed trace
+  trace_assets/        # per-step images linked by the HTML page
+```
+
+The page is useful because it shows, for one real frame:
+- which stages ran (`profile`, `preprocess`, `segment`, `geometry`, `score`,
+  `characterize`)
+- the scalar values each traced sub-step recorded
+- the actual masks/maps/overlays produced during execution
+- a per-step explainer (what/why/how, code path, and parameters) for every
+  executed sub-step
+
+The quad/polygon panel-geometry steps (3.5–3.7: component reopen → quad fit/IoU →
+perspective rectification) run **by default**; pass `--no-geometry` to skip them.
+
+This makes it the fastest way to answer “why did this frame detect something?”
+or “why did segmentation/scoring behave like that?” without running a full
+corpus again.
+
+```text
+thermal-anomaly pipeline-demo --input FILE [options]
+
+Required:
+  --input FILE        One thermal image file to inspect
+
+Options:
+  --out DIR           Output root (default: <config output.dir>/pipeline-demo)
+  --config FILE       User config (JSON or YAML), merged over bundled defaults
+  --methods LIST      Comma-separated scorer methods to fan out as single-image
+                      variants, matching `run --methods`
+  --no-geometry       Skip the quad/polygon panel-geometry steps (3.5–3.7),
+                      which otherwise run by default
+```
+
+With `--methods`, the command writes one demo per requested scorer variant plus
+the default fused variant:
+
+```bash
+uv run thermal-anomaly pipeline-demo \
+  --input input/task_images/92/thermal/tt/20260618_182627_567.png \
+  --methods zscore,white_tophat
+```
+
+```
+outputs/pipeline-demo/
+  zscore/pipeline-demo.html
+  white_tophat/pipeline-demo.html
+  default/pipeline-demo.html
 ```
 
 ### `thermal-anomaly --describe`
@@ -312,12 +493,33 @@ hot. Raise it to reduce false positives; lower it to increase sensitivity.
 
 **Fusion channels** (`score.fuse_channels`, default `["zscore", "white_tophat"]`)
 
-Channels are OR-fused. Valid choices: `zscore`, `white_tophat`, `otsu`.
+Channels are OR-fused. Valid choices: `zscore`, `white_tophat`, `otsu`,
+`cell_grid`, `patchcore`.
 `otsu` is recorded on every candidate but excluded from default fusion because
 it is unreliable at low contrast.
 
 ```json
 { "score": { "fuse_channels": ["zscore"] } }
+```
+
+**PatchCore memory bank** (`score.patchcore.bank_path`)
+
+The in-tree `patchcore` scorer only works against a prebuilt normal-memory bank.
+Build it once from mostly normal frames, then point the scorer at that `.npz`
+file. If `bank_path` is null or missing, the scorer warns and skips PatchCore
+instead of trying to build a bank from the frame being scored.
+
+```json
+{
+  "score": {
+    "fuse_channels": ["patchcore"],
+    "patchcore": {
+      "bank_path": "artifacts/patchcore-normal-bank.npz",
+      "patch_size": 8,
+      "anomaly_thresh": 0.4
+    }
+  }
+}
 ```
 
 **Severity cut-points** (`characterize.severity.cut_points`)
@@ -449,7 +651,133 @@ default                 0.401            2.0         401            N/A
 
 ---
 
-## 9. Capabilities manifest (`--describe`)
+## 9. Synthetic sensitivity testing (`inject`)
+
+`inject` is the controlled sensitivity side of evaluation. Instead of waiting
+for a rare real anomaly to appear in the corpus, it modifies a copy of each
+mostly normal frame by inserting a synthetic hotspot, reruns scoring, and
+records how often the method detects that injected region.
+
+Use it to answer questions that `compare` cannot answer by itself:
+
+- How faint can an anomaly be before a method stops detecting it?
+- Does `cell_grid` pick up weak warm-cell patterns earlier than `zscore`?
+- Does `patchcore` buy enough extra sensitivity to justify its runtime cost?
+
+This is not a substitute for reviewing the real-corpus outputs from `run` and
+`compare`. It is a second axis. In practice:
+
+- `compare` tells you how noisy a method is on the corpus you actually have.
+- `inject` tells you how sensitive that method is under controlled perturbation.
+
+Example:
+
+```bash
+uv run thermal-anomaly inject \
+  --input input/task_images \
+  --config presets/zscore-only.json \
+  --out results/inject-zscore
+```
+
+Result:
+
+```
+results/inject-zscore/
+  sensitivity_curve.json
+```
+
+Read `sensitivity_curve.json` as a compact per-method curve. Lower minimum
+detectable amplitude generally means better sensitivity, but it does not make a
+method "better" on its own if the corresponding `compare` run is too noisy.
+
+For the evaluation rationale, see
+[`docs/research/evaluation-strategy.md`](docs/research/evaluation-strategy.md#pillar-2--synthetic-anomaly-injection-the-only-real-recall-signal).
+
+---
+
+## 10. Bakeoff workflow (`bakeoff`)
+
+`bakeoff` is the current one-command evaluation workflow for the Phase 3
+top-method comparison. It exists so you do not have to manually run the locked
+sequence from the runbook step by step.
+
+What it does:
+
+1. Runs a multi-variant `run` for `zscore`, `white_tophat`, `otsu`,
+   `cell_grid`, `patchcore`, plus `default`.
+2. Runs `compare` over the generated variant directories.
+3. Runs one `inject` sweep per single-method preset plus the default ensemble.
+
+Because of step 3, `bakeoff` appears to "run things several times". That is
+expected: those later runs are the synthetic sensitivity sweeps, not repeated
+full-corpus comparison passes.
+
+Example:
+
+```bash
+uv run thermal-anomaly bakeoff --input input/task_images
+```
+
+Output layout:
+
+```
+outputs/phase3-bakeoff/
+  core/
+    zscore/
+    white_tophat/
+    otsu/
+    cell_grid/
+    patchcore/
+    default/
+    comparison.json
+    comparison.html
+  inject/
+    default/sensitivity_curve.json
+    zscore/sensitivity_curve.json
+    white_tophat/sensitivity_curve.json
+    otsu/sensitivity_curve.json
+    cell_grid/sensitivity_curve.json
+    patchcore/sensitivity_curve.json
+```
+
+Resume behavior:
+
+- rerunning the same command skips phases whose expected artifacts already exist
+- pass `--force` to rerun all phases from scratch
+
+For the locked method set, artifact expectations, and review questions, see
+[`docs/research/algorithm-bakeoff-runbook.md`](docs/research/algorithm-bakeoff-runbook.md).
+
+---
+
+## 11. Pipeline demo (`pipeline-demo`)
+
+If you need to understand one specific frame, use `pipeline-demo` instead of a
+full corpus run. This command executes the same pipeline stages as `run` for a
+single image and writes a static HTML explainer over the real trace output.
+
+```bash
+uv run thermal-anomaly pipeline-demo \
+  --input input/task_images/92/thermal/tt/20260618_182627_567.png
+```
+
+You should expect:
+
+- `outputs/pipeline-demo/trace.json` — one record per traced stage/sub-step
+- `outputs/pipeline-demo/pipeline-demo.html` — readable static inspection page
+- `outputs/pipeline-demo/trace_assets/` — linked masks, maps, and overlays
+- `outputs/pipeline-demo/quad-prototype.json` + `geometry/` — quad/polygon
+  panel-geometry review artifacts (default; omitted with `--no-geometry`)
+
+Use it when:
+- a detection in `report.html` looks surprising and you want the exact path
+- segmentation quality is in doubt on one frame
+- you are tuning config and need quick feedback on one representative image
+
+This is intentionally narrower than `run`: one image, but much deeper
+visibility into what happened.
+
+## 12. Capabilities manifest (`--describe`)
 
 ```bash
 uv run thermal-anomaly --describe
@@ -472,7 +800,10 @@ Example (excerpt):
         { "name": "zscore",       "enabled_by_default": true,  "implemented": true },
         { "name": "white_tophat", "enabled_by_default": true,  "implemented": true },
         { "name": "otsu",         "enabled_by_default": false, "implemented": true },
-        { "name": "patchcore",    "enabled_by_default": false, "implemented": false }
+        { "name": "cell_grid",    "enabled_by_default": false, "implemented": true },
+        { "name": "patchcore",    "enabled_by_default": false, "implemented": true },
+        { "name": "anomalib_patchcore", "enabled_by_default": false, "implemented": false },
+        { "name": "padim",        "enabled_by_default": false, "implemented": false }
       ],
       "params": [
         { "path": "zscore.z_thresh", "type": "number", "default": 3.5,
@@ -489,7 +820,7 @@ manifest but cannot be selected via `--methods`.
 
 ---
 
-## 10. Common scenarios
+## 13. Common scenarios
 
 ### Black-hot camera
 
@@ -540,12 +871,19 @@ runs:
 uv run thermal-anomaly run --input input/single --config single-proc.json
 ```
 
+Single-process mode is the best first debugging move when you want stable
+stdout/stderr ordering or are stepping through one failing frame. Pair it with
+`--out` and a tiny corpus or single-frame directory.
+
 ### Quickly author a config from the effective defaults
 
 ```bash
 uv run thermal-anomaly run --input input/site-A --save-config my-preset.json
 # Now edit my-preset.json and strip out lines you don't need to change
 ```
+
+This is the safest way to start a custom preset because it shows the exact
+effective config the code is using, not a hand-copied subset from the docs.
 
 ### Label + fixed severity for reproducible archiving
 
@@ -557,9 +895,55 @@ uv run thermal-anomaly run \
   --config presets/default-ensemble.json
 ```
 
+### Compare a few scorer methods on the same corpus
+
+Use this when you want a quick false-positive and agreement read without
+running the full bakeoff:
+
+```bash
+uv run thermal-anomaly run \
+  --input input/task_images \
+  --out results/comparison \
+  --methods zscore,white_tophat,cell_grid
+
+uv run thermal-anomaly compare --runs results/comparison
+```
+
+This is the smallest useful evaluation loop when you are deciding whether a new
+scorer is worth keeping. See
+[Method comparison](#8-method-comparison-compare) for the scorecard columns.
+
+### Run one sensitivity test for a single preset
+
+Use this when a method looks promising in `compare` and you want to understand
+how weak an injected anomaly it can still detect:
+
+```bash
+uv run thermal-anomaly inject \
+  --input input/task_images \
+  --config presets/cell-grid-only.json \
+  --out results/inject-cell-grid
+```
+
+This is usually the right scope for debugging `inject` itself or checking a
+single method before committing to the full bakeoff. See
+[Synthetic sensitivity testing](#9-synthetic-sensitivity-testing-inject).
+
+### Run the full locked evaluation cycle
+
+```bash
+uv run thermal-anomaly bakeoff --input input/task_images
+```
+
+Use this when you want the current project-standard evaluation bundle rather
+than an ad hoc experiment. It produces both the real-corpus comparison report
+and the per-method sensitivity curves. See
+[Bakeoff workflow](#10-bakeoff-workflow-bakeoff) and the detailed
+[runbook](docs/research/algorithm-bakeoff-runbook.md).
+
 ---
 
-## 11. Troubleshooting
+## 14. Troubleshooting
 
 **No frames discovered**
 

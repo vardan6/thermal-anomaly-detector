@@ -28,7 +28,7 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import cv2
 import numpy as np
@@ -63,6 +63,9 @@ class PreprocessedFrame:
             "valid_fraction": round(float(self.valid_mask.mean()), 4),
             "stats": {k: round(v, 4) for k, v in self.stats.items()},
         }
+
+
+PreprocessTraceFn = Callable[[dict[str, Any]], None]
 
 
 # --- individual steps (pure; each reads only config + array) ----------------
@@ -231,6 +234,32 @@ def _store_cached(path: Path, pre: PreprocessedFrame) -> None:
             tmp_path.unlink(missing_ok=True)
 
 
+def _emit_trace(
+    tracer: PreprocessTraceFn | None,
+    *,
+    step_id: str,
+    name: str,
+    description: str,
+    rationale: str,
+    values: dict[str, Any],
+    artifacts: dict[str, np.ndarray] | None = None,
+) -> None:
+    """Emit one stage-owned trace record when a demo collector is attached."""
+    if tracer is None:
+        return
+    tracer(
+        {
+            "stage": "preprocess",
+            "step_id": step_id,
+            "name": name,
+            "description": description,
+            "rationale": rationale,
+            "values": values,
+            "artifacts": artifacts or {},
+        }
+    )
+
+
 # --- public entry point -----------------------------------------------------
 
 
@@ -238,6 +267,7 @@ def preprocess_frame(
     frame: ThermalFrame,
     config: dict[str, Any],
     cache_dir: Path | None = None,
+    tracer: PreprocessTraceFn | None = None,
 ) -> PreprocessedFrame:
     """Run the fixed preprocess chain for one frame, using the keyed disk cache
     when ``cache_dir`` is given. Raises ``FrameDecodeError`` on an undecodable
@@ -257,13 +287,83 @@ def preprocess_frame(
             return cached
 
     gray = _decode_gray_bytes(source_bytes, frame.thermal_path)
+    _emit_trace(
+        tracer,
+        step_id="decode_gray",
+        name="Decode gray image",
+        description="Decode the source image bytes into one grayscale thermal frame.",
+        rationale="Every later preprocess step runs on the decoded grayscale thermal signal.",
+        values={"shape": list(gray.shape), "dtype": str(gray.dtype)},
+        artifacts={"decoded_gray": gray},
+    )
     polarity = _resolve_polarity(gray, cfg["polarity"])
     white_hot = _polarity_normalize(gray, polarity)
+    _emit_trace(
+        tracer,
+        step_id="polarity_normalize",
+        name="Resolve hot polarity",
+        description="Normalize the frame so hotter regions always map to higher values.",
+        rationale="Downstream clipping, normalization, and scoring assume a white-hot signal.",
+        values={"requested_polarity": cfg["polarity"], "resolved_polarity": polarity},
+        artifacts={"white_hot_signal": white_hot},
+    )
     valid = _mask(white_hot, cfg)
+    _emit_trace(
+        tracer,
+        step_id="mask_valid_region",
+        name="Mask overlays and borders",
+        description="Drop border pixels and saturated overlay regions from valid analysis.",
+        rationale="Burned-in overlays and framing edges should not influence robust statistics.",
+        values={"valid_fraction": round(float(valid.mean()), 4)},
+        artifacts={"valid_mask": valid.astype(np.uint8) * 255},
+    )
     clipped, p_lo, p_hi = _robust_clip(white_hot, valid, cfg["clip_percentiles"])
+    _emit_trace(
+        tracer,
+        step_id="robust_clip",
+        name="Clip robust intensity range",
+        description="Clip the white-hot signal to percentiles computed over valid pixels.",
+        rationale="This suppresses extreme tails before robust normalization.",
+        values={"p_lo": round(p_lo, 4), "p_hi": round(p_hi, 4)},
+        artifacts={"clipped_signal": clipped},
+    )
     normalized, median, mad = _robust_normalize(clipped, valid, float(cfg["mad_scale"]))
+    _emit_trace(
+        tracer,
+        step_id="robust_normalize",
+        name="Normalize by median and MAD",
+        description="Center the clipped signal and scale it into robust local intensity units.",
+        rationale="Relative anomaly strength is measured against each frame's own baseline spread.",
+        values={"median": round(median, 4), "mad": round(mad, 4), "mad_scale": float(cfg["mad_scale"])},
+        artifacts={"normalized_signal": normalized},
+    )
     faithful = _denoise(normalized, cfg["denoise"])
+    _emit_trace(
+        tracer,
+        step_id="denoise",
+        name="Edge-preserving denoise",
+        description="Apply bilateral denoising to the robust-normalized signal.",
+        rationale="Noise is reduced while keeping hotspot boundaries and faint warm patches intact.",
+        values={
+            "diameter": int(cfg["denoise"]["diameter"]),
+            "sigma_color_norm": float(cfg["denoise"]["sigma_color_norm"]),
+            "sigma_space": float(cfg["denoise"]["sigma_space"]),
+        },
+        artifacts={"faithful_signal": faithful},
+    )
     clahe = _clahe(faithful, valid, cfg["clahe"])
+    _emit_trace(
+        tracer,
+        step_id="clahe",
+        name="Build CLAHE parallel layer",
+        description="Create a contrast-enhanced visualization layer from the denoised signal.",
+        rationale="The CLAHE branch exposes faint diffuse warmth for inspection and optional scoring.",
+        values={
+            "clip_limit": float(cfg["clahe"]["clip_limit"]),
+            "tile_grid": [int(v) for v in cfg["clahe"]["tile_grid"]],
+        },
+        artifacts={"clahe_signal": clahe},
+    )
 
     pre = PreprocessedFrame(
         frame_id=frame.frame_id,

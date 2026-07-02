@@ -42,10 +42,11 @@ def _candidate(bbox, area, peak_z, module_id="m000") -> Candidate:
 
 def _seg(degraded=False) -> SegmentationResult:
     module_id = "full_frame" if degraded else "m000"
+    mask = [[True] * 100 for _ in range(100)]
     return SegmentationResult(
         frame_id="t/0001",
         panel_mask=None,  # unused by characterize
-        modules=[Module(module_id=module_id, bbox=(0, 0, 100, 100), area_px=10000)],
+        modules=[Module.from_mask(module_id, mask)],
         confidence=0.5,
         degraded=degraded,
         backend="intensity_band",
@@ -68,12 +69,28 @@ def test_elongated_candidate_is_partial_band():
     assert dets[0].extent == "partial-band"
 
 
+def test_mid_extent_candidate_is_multi_hotspot():
+    config = load_config()
+    scored = ScoredFrame("t/0001", [_candidate((10, 10, 24, 24), 450, 5.0)], degraded=False)
+    dets = characterize_frame(scored, _seg(), _frame(), (200, 300), config)
+    assert dets[0].extent == "multi-hotspot"
+    assert dets[0].maps_to == "Multi-cell warm cluster (IEC: clustered hotspot)"
+
+
+def test_broader_candidate_stays_diffuse_patch():
+    config = load_config()
+    scored = ScoredFrame("t/0001", [_candidate((10, 10, 40, 30), 1500, 5.0)], degraded=False)
+    dets = characterize_frame(scored, _seg(), _frame(), (200, 300), config)
+    assert dets[0].extent == "diffuse-patch"
+
+
 def test_degraded_context_flags_low_confidence_taxonomy():
     config = load_config()
     scored = ScoredFrame("t/0001", [_candidate((0, 0, 6, 6), 30, 5.0, "full_frame")], degraded=True)
     dets = characterize_frame(scored, _seg(degraded=True), _frame(), (200, 300), config)
     assert dets[0].low_confidence_taxonomy is True
     assert dets[0].extent in {"hot-spot", "region", "large-region"}
+    assert dets[0].location_scope == "outside_panel_scope"
 
 
 def test_severity_buckets_split_on_corpus_percentiles():
@@ -94,5 +111,6 @@ def test_record_is_json_serialisable_with_web_contract_fields():
     assert record["polarity"] == "hot"
     assert record["rgb_tag"] == "thermal_only"
     assert record["rgb_paired"] is True
+    assert record["location_scope"] == "panel_only"
     assert len(record["bbox_norm"]) == 4
     assert record["severity_bucket"] == "med"

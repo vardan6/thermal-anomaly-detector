@@ -9,7 +9,13 @@ import json
 from thermal_anomaly import __version__
 from thermal_anomaly.cli import main
 from thermal_anomaly.config import load_config, load_schema
-from thermal_anomaly.registry import DESCRIBE_VERSION, METHOD_KEYS, _RESEARCH_STUBS, describe_capabilities
+from thermal_anomaly.registry import (
+    DESCRIBE_VERSION,
+    METHOD_KEYS,
+    _RESEARCH_STUBS,
+    describe_capabilities,
+    method_choices,
+)
 
 
 def test_manifest_top_level_shape():
@@ -58,10 +64,9 @@ def test_methods_have_implemented_field():
 
 def test_schema_methods_are_implemented():
     """All methods enumerated in the schema must be implemented=True."""
-    schema = load_schema()
     steps = {s["name"]: s for s in describe_capabilities()["steps"]}
-    for step_name, key in METHOD_KEYS.items():
-        enum = schema["properties"][step_name]["properties"][key]["items"]["enum"]
+    for step_name in METHOD_KEYS:
+        enum = method_choices(step_name)
         by_name = {m["name"]: m for m in steps[step_name]["methods"]}
         for name in enum:
             assert by_name[name]["implemented"] is True, f"{step_name}.{name} should be implemented"

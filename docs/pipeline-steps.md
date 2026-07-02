@@ -17,8 +17,18 @@ load → profile → preprocess → segment → score → characterize → repor
 ```
 
 Every stage is *advisory-and-continuing* (ADR-0002): it warns / skips a bad
-frame, never halts the batch. Entry point: `thermal-anomaly run --input <dir>`
-(`thermal_anomaly/cli.py`).
+frame, never halts the batch. Main entry point: `thermal-anomaly run --input <dir>`
+(`thermal_anomaly/cli.py`). Phase 2 added sibling subcommands — `compare`,
+`inject`, `patchcore-build`, `anomalib-export`, `anomalib-run` — plus a global
+`--describe` (capabilities manifest); see the cross-cutting section.
+
+### Index scheme
+
+Each sub-step has a stable `Stage.Substep` index (e.g. `2.6` = Stage 2 preprocess,
+6th sub-step). This is the **canonical index**: the `#` column below is the source
+of truth, and other surfaces mirror it (the `pipeline-demo.html` deep-dive panels
+tag each preprocess step with the same `2.x` number). Append-only — never renumber
+an existing sub-step; add new ones at the end of their stage.
 
 ### Status legend
 
@@ -30,14 +40,14 @@ frame, never halts the batch. Entry point: `thermal-anomaly run --input <dir>`
 
 ## Stage 0 — `load` (discovery / listing / pairing / sorting)
 
-| Sub-step | What it does | How to call | Status & source |
-|---|---|---|---|
-| Recursive thermal discovery | `rglob` input dir for thermal extensions (`.png`) | `ThermalSource(input_dir, cfg["loader"]).frames()` — `loader.py:88` | **Implemented.** Design §1 `load [NOW]`; roadmap S1 ✓ |
-| RGB pairing | Index RGB candidates by stem; prefer files under an RGB dir (`rgb`/`visible`/`rgb_images`) | `_index_rgb_candidates()` — `loader.py:62` | **Implemented.** Design §1. Weakness: pairs by bare stem across whole tree (roadmap Future #F) |
-| Sorting | Frames sorted by stable `frame_id` (deterministic). **No quality/time sort exists or is designed.** | `frames()` sort — `loader.py:107` | **Implemented** (id-sort only) |
-| Stable IDs | `frame_id` = path relative to root, suffix dropped | `_frame_id()` — `loader.py:56` | **Implemented.** Design §5; ADR-0006 |
-| Units / radiometric abstraction | `ThermalFrame` carries `units` + `is_radiometric` so a °C branch slots in | `Units` enum — `loader.py:18` | **Stub/abstraction.** Design §1 (`relative_intensity [NOW]` / `celsius [FUTURE-DATA]`) |
-| 16-bit TIFF / `.npy` / vendor (FLIR/DJI/SIYI) decode | value-preserving + radiometric parse | — | **Documented only.** Design §1, §6; roadmap Future #6; `scope-and-future-data.md` |
+| # | Sub-step | What it does | How to call | Status & source |
+|---|---|---|---|---|
+| 0.1 | Recursive thermal discovery | `rglob` input dir for thermal extensions (`.png`) | `ThermalSource(input_dir, cfg["loader"]).frames()` — `loader.py:88` | **Implemented.** Design §1 `load [NOW]`; roadmap S1 ✓ |
+| 0.2 | RGB pairing | Index RGB candidates by stem; prefer files under an RGB dir (`rgb`/`visible`/`rgb_images`) | `_index_rgb_candidates()` — `loader.py:62` | **Implemented.** Design §1. Weakness: pairs by bare stem across whole tree (roadmap Future #F) |
+| 0.3 | Sorting | Frames sorted by stable `frame_id` (deterministic). **No quality/time sort exists or is designed.** | `frames()` sort — `loader.py:107` | **Implemented** (id-sort only) |
+| 0.4 | Stable IDs | `frame_id` = path relative to root, suffix dropped | `_frame_id()` — `loader.py:56` | **Implemented.** Design §5; ADR-0006 |
+| 0.5 | Units / radiometric abstraction | `ThermalFrame` carries `units` + `is_radiometric` so a °C branch slots in | `Units` enum — `loader.py:18` | **Stub/abstraction.** Design §1 (`relative_intensity [NOW]` / `celsius [FUTURE-DATA]`) |
+| 0.6 | 16-bit TIFF / `.npy` / vendor (FLIR/DJI/SIYI) decode | value-preserving + radiometric parse | — | **Documented only.** Design §1, §6; roadmap Future #6; `scope-and-future-data.md` |
 
 ---
 
@@ -46,13 +56,15 @@ frame, never halts the batch. Entry point: `thermal-anomaly run --input <dir>`
 The "initial measurements / observation" stage. **Advisory — never gates.**
 Entry: `profile_frame(frame, config)` — `profiler.py:91`.
 
-| Sub-step | Measure | Status & source |
-|---|---|---|
-| Sharpness | variance of Laplacian | **Implemented.** Design §1 `profile`; survey §3.3; roadmap S7 ✓ |
-| Saturation | fraction ≥ `saturation_level` (clipping) | **Implemented** |
-| Contrast | std-dev (dynamic-range proxy) | **Implemented** |
-| Size | `min(w,h)` vs `min_dimension` | **Implemented** |
-| Grading + structured warnings | each metric → `good/fair/poor`; poor → warning record | `_grade()` — `profiler.py:74`; `ProfileResult.worst_grade` — **Implemented** |
+| # | Sub-step | Measure | Status & source |
+|---|---|---|---|
+| 1.1 | Sharpness | variance of Laplacian | **Implemented.** Design §1 `profile`; survey §3.3; roadmap S7 ✓ |
+| 1.2 | Saturation | fraction ≥ `saturation_level` (clipping) | **Implemented** |
+| 1.3 | Contrast | std-dev (dynamic-range proxy) | **Implemented** |
+| 1.4 | Size | `min(w,h)` vs `min_dimension` | **Implemented** |
+| 1.5 | Grading + structured warnings | each metric → `good/fair/poor`; poor → warning record | `_grade()` — `profiler.py:74`; `ProfileResult.worst_grade` — **Implemented** |
+
+**IQA** - Image Quality Assessment
 
 **Decisions possible here:** flag a frame `quality_flagged` (poor IQA) for human
 distrust — but it still flows through. No gating/dropping is designed.
@@ -62,19 +74,19 @@ distrust — but it still flows through. No gating/dropping is designed.
 ## Stage 2 — `preprocess` (fixed all-on chain, two-signal)
 
 Fixed sequence, every param from per-image robust stats (ADR-0003).
-Entry: `preprocess_frame(frame, config, cache_dir)` — `preprocess.py:221`.
+Entry: `preprocess_frame(frame, config, cache_dir)` — `preprocess.py:237`.
 
-| Sub-step | How to call | Status & source |
-|---|---|---|
-| decode / channelize → gray float32 | `_decode_gray()` — `preprocess.py:69` | **Implemented.** Design §1; roadmap S2 ✓ |
-| polarity normalize (white/black-hot, `auto` via skew) | `_resolve_polarity()` / `_polarity_normalize()` — `:83` / `:99` | **Implemented** |
-| overlay/border mask | `_mask()` — `:104` | **Implemented** |
-| robust clip (P1–P99) | `_robust_clip()` — `:126` | **Implemented** |
-| robust normalize (median/MAD) | `_robust_normalize()` — `:135` | **Implemented** |
-| denoise (edge-preserving bilateral) | `_denoise()` — `:146` | **Implemented** |
-| CLAHE parallel layer | `_clahe()` — `:157` | **Implemented** |
-| Two-signal output (`faithful` + `clahe`) | `PreprocessedFrame` — `:42` | **Implemented.** ADR-0003 |
-| Keyed disk cache (`hash(bytes+cfg+version)`) | `_cache_key()` — `:175` | **Implemented.** Design §1 |
+| # | Sub-step | How to call | Status & source |
+|---|---|---|---|
+| 2.1 | decode / channelize → gray float32 | `_decode_gray()` — `preprocess.py:69` | **Implemented.** Design §1; roadmap S2 ✓ |
+| 2.2 | polarity normalize (white/black-hot, `auto` via skew) | `_resolve_polarity()` / `_polarity_normalize()` — `:83` / `:99` | **Implemented** |
+| 2.3 | overlay/border mask | `_mask()` — `:104` | **Implemented** |
+| 2.4 | robust clip (P1–P99) | `_robust_clip()` — `:126` | **Implemented** |
+| 2.5 | robust normalize (median/MAD) | `_robust_normalize()` — `:135` | **Implemented** |
+| 2.6 | denoise (edge-preserving bilateral) | `_denoise()` — `:146` | **Implemented** |
+| 2.7 | CLAHE parallel layer | `_clahe()` — `:157` | **Implemented** |
+| 2.8 | Two-signal output (`faithful` + `clahe`) | `PreprocessedFrame` — `:42` | **Implemented.** ADR-0003 |
+| 2.9 | Keyed disk cache (`hash(bytes+cfg+version)`) | `_cache_key()` — `:175` | **Implemented.** Design §1 |
 
 ---
 
@@ -83,79 +95,102 @@ Entry: `preprocess_frame(frame, config, cache_dir)` — `preprocess.py:221`.
 Entry: `segment_frame(pre, config)` — `segment.py:146`.
 **Detection never requires segmentation.**
 
-| Sub-step | How to call | Status & source |
-|---|---|---|
-| `intensity_band` backend (Otsu + morphology) | `IntensityBandSegmenter` — `segment.py:84` | **Implemented.** Design §1; roadmap S3 ✓ |
-| `geometric` backend (Canny + closing) | `GeometricSegmenter` — `segment.py:103` | **Implemented** |
-| OR-fusion + module extraction (area/aspect filter) | `_extract_modules()` — `segment.py:125` | **Implemented** |
-| Confidence + degraded full-frame mode | low-confidence branch — `segment.py:171` | **Implemented.** ADR-0002 |
-| `PanelSegmenter` interface (self-registering) | `segment.py:69`; `_BACKENDS` `:117` | **Implemented** (registry hook for board) |
-| SAM backend | — | **Documented only.** Design §1 `[FUTURE-DATA]` |
+| # | Sub-step | How to call | Status & source |
+|---|---|---|---|
+| 3.1 | `intensity_band` backend (Otsu + morphology) | `IntensityBandSegmenter` — `segment.py:84` | **Implemented.** Design §1; roadmap S3 ✓ |
+| 3.2 | `geometric` backend (Canny + closing) | `GeometricSegmenter` — `segment.py:103` | **Implemented** |
+| 3.3 | OR-fusion + module extraction (area/aspect filter) | `_extract_modules()` — `segment.py:125` | **Implemented** |
+| 3.4 | Confidence + degraded full-frame mode | low-confidence branch — `segment.py:171` | **Implemented.** ADR-0002 |
+| 3.5 | `PanelSegmenter` interface (self-registering) | `segment.py:69`; `_BACKENDS` `:117` | **Implemented** (registry hook for board) |
+| 3.6 | SAM backend | — | **Documented only.** Design §1 `[FUTURE-DATA]` |
+
+**Quad/polygon panel-geometry prototype (ADR-0008).** These now run **by default**
+in `thermal-anomaly pipeline-demo` (`--no-geometry` to skip); the `--with-quad-prototype`
+flag is a deprecated no-op. They reuse the executed `segment.panel_mask` and never
+affect production scoring (`_run_quad_prototype_artifacts()` — `cli.py:570`). The
+demo trace and the `quad-prototype` subcommand tag them:
+
+| demo index | Sub-step | How to call | Status & source |
+|---|---|---|---|
+| 3.5† | Reopen raw components (no production filters) | `extract_module_components(..., apply_filters=False)` — `segment.py` | **Implemented** (demo + `quad-prototype`) |
+| 3.6† | Fit quads + IoU (`minAreaRect`, `approxPolyDP`) | `fit_component_quads()` / `best_quad_fit()` — `geometry.py` | **Implemented** |
+| 3.7† | Perspective-rectify accepted quads | `warp_quad()` — `geometry.py` | **Implemented** |
+
+> **† Index overlap (open):** the demo-trace display numbers `3.5–3.7` for the
+> geometry prototype overlap the structural rows `3.5`/`3.6` above. The index scheme
+> is append-only and only *commits* the demo to mirror preprocess `2.x`, so the
+> segment display numbers are currently display-local. Unifying these (e.g. moving
+> the prototype to `3.7–3.9`) is a standing-decision change — left for a human call.
 
 ---
 
 ## Stage 4 — `score` (hot ensemble, panel-gated)
 
-Entry: `score_frame(pre, seg, config)` — `score.py:170`. Hot/one-sided,
+Entry: `score_frame(pre, seg, config)` — `score.py:330`. Hot/one-sided,
 local-relative, OR-fused, panel-gating mandatory.
 
-| Channel / sub-step | How to call | Status & source |
-|---|---|---|
-| `zscore` (per-module robust upper-tail z) — workhorse | `ZScoreScorer` — `score.py:91` | **Implemented & default-fused.** Design §1; ADR-0003/0004; roadmap S4 ✓ |
-| `white_tophat` (CLAHE morphological top-hat) | `WhiteTopHatScorer` — `score.py:113` | **Implemented & default-fused** |
-| `otsu` (per-region) | `OtsuScorer` — `score.py:127` | **Implemented, NOT fused by default** (anti-overfit hedge, ADR-0003). Toggle via `score.fuse_channels` |
-| OR-fusion + panel gating + candidate extraction | `score_frame()` — `score.py:170` | **Implemented** |
-| `Scorer` interface (self-registering) | `score.py:70`; `_BACKENDS` `:150` | **Implemented** |
-| PatchCore-style memory-bank scorer (thin, off-by-default; prefer `anomalib`) | — | **Documented only.** Design §1; roadmap Phase 2; survey |
-| Saliency / region-growing adapters | — | **Documented only.** Design §1 `[FUTURE-DATA]` |
-| Autoencoder path | — | **Documented only.** `[FUTURE-IDEA]`; roadmap |
+| # | Channel / sub-step | How to call | Status & source |
+|---|---|---|---|
+| 4.1 | `zscore` (per-module robust upper-tail z) — workhorse | `ZScoreScorer` — `score.py:95` | **Implemented & default-fused.** Design §1; ADR-0003/0004; roadmap S4 ✓ |
+| 4.2 | `white_tophat` (CLAHE morphological top-hat) | `WhiteTopHatScorer` — `score.py:117` | **Implemented & default-fused** |
+| 4.3 | `otsu` (per-region) | `OtsuScorer` — `score.py:131` | **Implemented, executed by default for recording, but NOT fused by default** (anti-overfit hedge, ADR-0003). Toggle inclusion in the fused mask via `score.fuse_channels` |
+| 4.4 | `cell_grid` (per-cell grid statistic) | `CellGridScorer` — `score.py:154` | **Implemented, NOT fused by default.** Registered backend; opt in via `score.fuse_channels` or `--methods cell_grid` |
+| 4.5 | OR-fusion + panel gating + candidate extraction | `score_frame()` — `score.py:330` | **Implemented** |
+| 4.6 | `Scorer` interface (self-registering) | `score.py:74`; `_BACKENDS` `:299` | **Implemented** |
+| 4.7 | `patchcore` thin memory-bank scorer (off-by-default; prefer `anomalib`) | `PatchCoreScorer` — `score.py:236`; build a bank via `thermal-anomaly patchcore-build` (`cli.py:885`) | **Implemented** (off by default). Design §1; roadmap Phase 2; survey |
+| 4.8 | anomalib export (segmented panel crops → Folder layout) | `thermal-anomaly anomalib-export` | **Implemented** (data-prep escape hatch for external `anomalib` training) |
+| 4.9 | anomalib train/predict conversion path | `thermal-anomaly anomalib-run` | **Implemented** (research-only path: export → anomalib train/predict → project `run.json` / `detections.json` artifacts) |
+| 4.10 | Saliency / region-growing adapters | — | **Documented only.** Design §1 `[FUTURE-DATA]` |
+| 4.11 | Autoencoder path | — | **Documented only.** `[FUTURE-IDEA]`; roadmap |
 
 ---
 
 ## Stage 5 — `characterize` (attach attributes, no hard-classify)
 
-Entry: `characterize_frame(...)` — `characterize.py:119`. Severity buckets
-assigned in a later run-level pass (`cli.py:181`).
+Entry: `characterize_frame(...)` — `characterize.py:153`. Severity buckets
+assigned in a later run-level pass (`severity_cut_points()` — `cli.py:401`).
 
-| Sub-step | How to call | Status & source |
-|---|---|---|
-| polarity = `hot` (single channel) | `POLARITY` — `characterize.py:33` | **Implemented.** ADR-0003 |
-| extent bucket (geometry-derived; degraded taxonomy) | `_extent_bucket()` — `characterize.py:84` | **Implemented.** Design §1; roadmap S5 ✓ |
-| severity score (`intensity^a × extent^b`) | `_severity_score()` — `characterize.py:109` | **Implemented.** ADR-0001 |
-| severity buckets (corpus-percentile cut-points) | `severity_cut_points()` / `severity_bucket()` — `:164` / `:179` | **Implemented** |
-| RGB tag (`thermal_only` default) | `RGB_TAG_DEFAULT` — `characterize.py:34` | **Round-1 stub.** Automated `visible_in_both` cross-check **documented only** (round 2) |
-| `maps_to` IEC/RaptorMaps class (heuristic) | config `characterize.maps_to`; `characterize.py:154` | **Implemented** (heuristic lookup) |
-| persistence axis (multi-frame) | hardcoded `1.0` — `characterize.py:116` | **Stub.** Design §8 round-2; roadmap Phase 2 |
+| # | Sub-step | How to call | Status & source |
+|---|---|---|---|
+| 5.1 | polarity = `hot` (single channel) | `POLARITY` — `characterize.py:33` | **Implemented.** ADR-0003 |
+| 5.2 | extent bucket (geometry-derived; degraded taxonomy) | `_extent_bucket()` — `characterize.py:84` | **Implemented.** Design §1; roadmap S5 ✓ |
+| 5.3 | severity score (`intensity^a × extent^b`) | `_severity_score()` — `characterize.py:109` | **Implemented.** ADR-0001 |
+| 5.4 | severity buckets (corpus-percentile cut-points) | `severity_cut_points()` / `severity_bucket()` — `:164` / `:179` | **Implemented** |
+| 5.5 | RGB tag (`thermal_only` / `visible_in_both`) | `RGB_TAG_DEFAULT` / `_rgb_visibility()` — `characterize.py:34` / `:43` | **Implemented.** When an RGB pair exists, the candidate bbox is checked for visible-structure variance; detections are tagged `visible_in_both` when above `characterize.rgb_cross_check_threshold`, else `thermal_only` |
+| 5.6 | `maps_to` IEC/RaptorMaps class (heuristic) | config `characterize.maps_to`; `characterize.py:154` | **Implemented** (heuristic lookup) |
+| 5.7 | persistence axis (multi-frame) | per-frame seed `1.0` (`characterize.py:150`), then overwritten run-level by `link_detections()` — `temporal.py:34`, called at `cli.py:492` (gated on `temporal.enabled`) | **Implemented** via IoU tracking. Off by default (`config.temporal.enabled=false`). Design §8; roadmap Phase 2. **Caveat:** ECC/homography alignment (design §8 primary path) still deferred — IoU + `max_gap_frames` is the stand-in |
 
 ---
 
 ## Stage 6 — `report` / outputs
 
-Entry: `report.write_outputs(manifest, out_dir, config)` — `cli.py:266`.
+Entry: `report.write_outputs(manifest, out_dir, config)` — called at `cli.py:502`.
 
-| Output | How to call | Status & source |
-|---|---|---|
-| Results manifest `run.json` (schema v4) | `_build_manifest()` — `cli.py:197` | **Implemented.** Design §5; roadmap S6 ✓ |
-| Per-detection JSON + CSV | `report.py` (`_iter_detections` / `_flatten_detection` `:42` / `:50`) | **Implemented.** ADR-0006 |
-| Static self-contained HTML report (Jinja2) | `report.write_outputs()` | **Implemented** |
-| Debug PNGs (faithful/clahe/segment/detection overlays), first `sample_count` | `_write_debug_artifacts()` — `cli.py:70` | **Implemented** |
-| Comparison grid + method scorecard | — | **Documented only.** Design §1 round-2; roadmap Phase 2 |
+| # | Output | How to call | Status & source |
+|---|---|---|---|
+| 6.1 | Results manifest `run.json` (schema v5) | `_build_manifest()` — `cli.py:409`; `MANIFEST_SCHEMA_VERSION = 5` — `cli.py:47` | **Implemented.** Design §5; roadmap S6 ✓ |
+| 6.2 | Per-detection JSON + CSV | `report.py` (`_iter_detections` / `_flatten_detection` `:42` / `:50`) | **Implemented.** ADR-0006 |
+| 6.3 | Static self-contained HTML report (Jinja2) | `report.write_outputs()` | **Implemented** |
+| 6.4 | Debug PNGs (faithful/clahe/segment/detection overlays), first `sample_count` | `_write_debug_artifacts()` — `cli.py:70` | **Implemented** |
+| 6.5 | Report asset copies (`report_assets/thermal`, `report_assets/rgb`) | `_copy_report_asset()` / `_copy_report_thermal()` / `_copy_report_rgb()` — `report.py:93` / `:133` / `:116` | **Implemented.** For sampled frames shown in the HTML report, source thermal/RGB files are copied under the output dir so report links work via `file://` |
+| 6.6 | Method scorecard + comparison HTML (FP-rate, pairwise agreement, RGB-tag stats) | `thermal-anomaly compare --runs <dir>` → `_compare()` (`cli.py:566`); `report.write_comparison_html()` (`report.py:199`); `metrics.method_scorecard()` (`metrics.py:178`). Writes `comparison.json` + `comparison.html` | **Implemented.** Design §1 round-2; roadmap Phase 2 |
 
 ---
 
-## Cross-cutting — research-platform layer (mostly NOT built)
+## Cross-cutting — research-platform layer (mostly built in Phase 2)
 
-These are the columns of the "column board" research model.
-**Round 1 ran the default ensemble only.**
+These are the columns of the "column board" research model. Phase 2 landed the
+variant runner, capabilities manifest, evaluation metrics, comparison report, and
+temporal linking; named `presets/*.json` give the column board its rows.
 
 | Capability | Status & source |
 |---|---|
-| Registry + named variants (`preprocess × segmenter × scorer`) | **Interfaces in place** (`PanelSegmenter`/`Scorer` self-register); variant runner **documented only.** Design §2; roadmap Phase 2 |
-| `--methods a,b,c` multi-variant pass, shared upstream, per-variant outputs | **Documented only.** Design §2, §7; roadmap Phase 2 |
-| Capabilities manifest (`--describe` → steps/methods/params) | **Documented only — next step, S8.** Design §5; roadmap Phase 2; activeContext |
+| Registry + named variants (`preprocess × segmenter × scorer`) | **Implemented.** Manifest in `registry.py` (`describe_capabilities()` `:120`, `method_choices()` `:98`); `Scorer`/`PanelSegmenter` self-register; 8 named `presets/*.json`. Design §2; roadmap Phase 2 |
+| `--methods a,b,c` multi-variant pass, shared upstream, per-variant outputs | **Implemented.** `Variant` (`cli.py:54`) + `_resolve_variants()` (`cli.py:98`); fans out to `<out>/<method>/` + `<out>/default/`. Design §2, §7 |
+| Capabilities manifest (`--describe` → steps/methods/params) | **Implemented.** `thermal-anomaly --describe` → `registry.describe_capabilities()` (`cli.py:797`); `DESCRIBE_VERSION = 2`. Design §5 |
 | Config JSON Schema (`config.schema.json`) | **Implemented** (single source of truth). Design §4; ADR-0005 |
-| Evaluation: FP-rate/frame (primary), synthetic injection, inter-method agreement, RGB cross-check | **Documented only.** Design §3; `evaluation-strategy.md`; roadmap Phase 2 |
-| Temporal/multi-frame persistence (ECC/homography tracking) | **Documented only** (riskiest component). Design §8; roadmap Phase 2 |
+| Evaluation: FP-rate/frame (primary), synthetic injection, inter-method agreement, RGB cross-check | **Implemented.** `metrics.py` — `fp_rate_stats` `:114`, `pairwise_agreement` `:147`, `method_scorecard` `:178`, `rgb_tag_stats` `:50`; synthetic injection via `inject.py` + `thermal-anomaly inject` (`cli.py:862`). Design §3; `evaluation-strategy.md` |
+| Temporal/multi-frame persistence (ECC/homography tracking) | **Implemented via IoU** (`temporal.py` `link_detections` `:34`); off by default. **ECC/homography alignment still deferred** (the riskiest part). Design §8; roadmap Phase 2 |
 | FastAPI web app / Docker | **`[FUTURE-IDEA]`.** Design §5/§6; roadmap |
 
 ---
@@ -170,7 +205,10 @@ mergeable via `--config user.json|yaml`. Blocks that matter for experiments:
   user-marked frames**), CLAHE.
 - `segment.backends` / `min_confidence` / per-backend kernels.
 - `score.fuse_channels` ← **the main method switch** (`["zscore","white_tophat"]`
-  default; add `"otsu"`), `score.signal` (`faithful`|`clahe`), per-channel thresholds.
+  default; add `"otsu"`, `"cell_grid"`, or `"patchcore"`), `score.signal`
+  (`faithful`|`clahe`), per-channel thresholds. `score.patchcore.*` for the bank.
+- `temporal.*` — `enabled` (default `false`), `iou_thresh`, `max_gap_frames`,
+  `persistence_cap`; drives run-level multi-frame persistence linking.
 - `characterize.extent.*`, `characterize.severity.*` (weights, percentiles, `cut_points`).
 - `profile.*` grade cut-points.
 

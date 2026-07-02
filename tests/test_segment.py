@@ -35,6 +35,27 @@ def test_panels_segment_into_modules():
     for module in seg.modules:
         x, y, w, h = module.bbox
         assert 0 <= x and 0 <= y and x + w <= 300 and y + h <= 200
+        assert len(module.polygon) == 4
+        assert len(module.face_polygon) == 4
+        assert module.mask.shape == clahe.shape
+        assert module.face_mask.shape == clahe.shape
+        assert module.area_px == int(module.mask.sum())
+        assert module.face_mask.sum() < module.mask.sum()
+
+
+def test_module_face_mask_is_inset_from_full_polygon():
+    config = load_config()
+    clahe = np.full((160, 220), 0.05, dtype=np.float32)
+    clahe[20:140, 40:180] = 0.9
+
+    seg = segment_frame(_pre(clahe), config)
+
+    assert not seg.degraded
+    module = seg.modules[0]
+    assert module.mask[20, 40]
+    assert not module.face_mask[20, 40]
+    assert module.face_mask[80, 110]
+    assert int(seg.panel_mask.sum()) == int(sum(m.face_mask.sum() for m in seg.modules))
 
 
 def test_blank_frame_falls_back_to_degraded_full_frame():

@@ -50,6 +50,19 @@ def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
+def _validate_loader_extensions(config: dict[str, Any]) -> None:
+    """Thermal and RGB suffixes must be disjoint so discovery stays unambiguous."""
+    loader = config.get("loader", {})
+    thermal = {str(ext).lower() for ext in loader.get("thermal_extensions", [])}
+    rgb = {str(ext).lower() for ext in loader.get("rgb_extensions", [])}
+    overlap = sorted(thermal & rgb)
+    if overlap:
+        raise ConfigError(
+            "Config loader error: thermal_extensions and rgb_extensions must be disjoint; "
+            f"overlap: {', '.join(overlap)}"
+        )
+
+
 def load_config(user_config: Path | None = None) -> dict[str, Any]:
     """Return the effective config: bundled defaults with an optional user
     config merged over them, validated against the JSON Schema."""
@@ -68,4 +81,5 @@ def load_config(user_config: Path | None = None) -> dict[str, Any]:
         jsonschema.validate(instance=config, schema=load_schema())
     except jsonschema.ValidationError as exc:
         raise ConfigError(f"Config schema error: {exc.message}") from exc
+    _validate_loader_extensions(config)
     return config

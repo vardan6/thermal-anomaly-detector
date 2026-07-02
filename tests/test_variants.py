@@ -6,6 +6,7 @@ save (--label, --save-config, config_hash in manifest)."""
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 from pathlib import Path
 
@@ -84,10 +85,16 @@ def test_config_hash_is_stable_and_hex():
 
 def test_config_hash_changes_with_config():
     config = load_config()
-    import copy
     mutated = copy.deepcopy(config)
     mutated["score"]["zscore"]["z_thresh"] = 999.0
     assert _config_hash(config) != _config_hash(mutated)
+
+
+def test_variant_config_hashes_diverge_with_distinct_effective_configs(tmp_path):
+    config = load_config()
+    variants = _resolve_variants(_args("zscore,white_tophat"), config, tmp_path)
+    hashes = {_config_hash(variant.config(config)) for variant in variants}
+    assert len(hashes) == len(variants)
 
 
 def test_manifest_schema_version():

@@ -33,9 +33,15 @@
   .g-poor, .b-high { background: #c6282833; color: #c62828; }
   .warns { font-size: .82rem; }
   .warns li { margin-bottom: .2rem; }
+  .warn-thumb { width: 88px; max-width: 100%; display: block; border-radius: 6px; border: 1px solid #8884; background: #0002; }
+  .frame-link { color: #4a90d9; text-decoration: none; word-break: break-all; }
+  .frame-link:hover { text-decoration: underline; }
   details summary { cursor: pointer; font-weight: 600; }
   .empty { color: #888; font-style: italic; }
   .note { color: #888; font-size: .82rem; margin: .45rem 0 1rem; }
+  .filters { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .35rem 0 .8rem; }
+  .filters label { font-size: .82rem; color: #666; }
+  .filters select { font: inherit; padding: .25rem .45rem; border-radius: 6px; border: 1px solid #8884; background: Canvas; color: CanvasText; }
   .card img { cursor: zoom-in; }
   .frame-cell.has-img { color: #4a90d9; cursor: zoom-in; text-decoration: underline dotted; }
   .frame-cell.has-img:hover { color: #2266bb; }
@@ -88,16 +94,73 @@
     {% endfor %}
   </div>
 
-  <h2>Quality &amp; warnings ({{ warnings | length }})</h2>
-  {% if warnings %}
-  <ul class="warns">
-    {% for w in warnings %}
-    <li>
-      <span class="badge g-{{ w.grade | default('poor') }}">{{ w.stage }}</span>
-      <code>{{ w.frame_id }}</code> — {{ w.message }}
-    </li>
-    {% endfor %}
-  </ul>
+  <h2>Quality &amp; warnings ({{ warning_rows_total }} frame{{ '' if warning_rows_total == 1 else 's' }})</h2>
+  {% if warning_rows %}
+  {% if warning_rows_total > report_warning_limit %}
+  <p class="note">Showing worst {{ report_warning_limit }} warning frames. Expand the full table for all {{ warning_rows_total }} flagged frames ({{ warnings | length }} warning record{{ '' if warnings | length == 1 else 's' }}).</p>
+  {% endif %}
+  <div class="tablewrap">
+    <table>
+      <thead><tr>
+        <th>preview</th><th>frame</th><th>grade</th><th>warnings</th><th>metrics</th><th>details</th>
+      </tr></thead>
+      <tbody>
+      {% for w in warning_rows %}
+        <tr>
+          <td>
+            {% if w.preview_image %}
+            <a href="{{ w.image_href }}" target="_blank" rel="noopener"><img class="warn-thumb" src="{{ w.preview_image }}" alt="warning preview {{ w.frame_id }}" loading="lazy"></a>
+            {% elif w.image_href %}
+            <a class="frame-link" href="{{ w.image_href }}" target="_blank" rel="noopener">Open image</a>
+            {% else %}
+            <span class="empty">No image</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if w.image_href %}
+            <a class="frame-link" href="{{ w.image_href }}" target="_blank" rel="noopener">{{ w.frame_id }}</a>
+            {% else %}
+            <code>{{ w.frame_id }}</code>
+            {% endif %}
+          </td>
+          <td><span class="badge g-{{ w.grade }}">{{ w.grade }}</span></td>
+          <td>{{ w.warning_count }}</td>
+          <td>{{ w.metrics or w.stages }}</td>
+          <td>{{ w.messages | join('; ') }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if warning_rows_total > report_warning_limit %}
+  <details>
+    <summary>Show full warning table</summary>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th>frame</th><th>grade</th><th>warnings</th><th>metrics</th><th>details</th>
+        </tr></thead>
+        <tbody>
+        {% for w in warning_rows_all %}
+          <tr>
+            <td>
+              {% if w.image_href %}
+              <a class="frame-link" href="{{ w.image_href }}" target="_blank" rel="noopener">{{ w.frame_id }}</a>
+              {% else %}
+              <code>{{ w.frame_id }}</code>
+              {% endif %}
+            </td>
+            <td><span class="badge g-{{ w.grade }}">{{ w.grade }}</span></td>
+            <td>{{ w.warning_count }}</td>
+            <td>{{ w.metrics or w.stages }}</td>
+            <td>{{ w.messages | join('; ') }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
   {% else %}
   <p class="empty">No warnings.</p>
   {% endif %}
@@ -129,17 +192,26 @@
   {% if detections_total > report_detection_limit %}
   <p class="note">Showing top {{ report_detection_limit }} detections by severity score. Use the CSV or JSON export for the complete list.</p>
   {% endif %}
+  <div class="filters">
+    <label for="scope-filter">Location scope</label>
+    <select id="scope-filter">
+      <option value="all">All detections</option>
+      <option value="panel_only">Panel only</option>
+      <option value="outside_panel_scope">Outside panel scope</option>
+    </select>
+  </div>
   <div class="tablewrap">
     <table id="dets">
       <thead><tr>
-        <th>frame</th><th>module</th><th>severity</th><th data-type="num" data-dir="desc">score ↓</th>
+        <th>frame</th><th>module</th><th>scope</th><th>severity</th><th data-type="num" data-dir="desc">score ↓</th>
         <th>extent</th><th>maps_to</th><th>rgb_tag</th><th data-type="num">area_px</th>
       </tr></thead>
       <tbody>
       {% for d in detections %}
-        <tr>
+        <tr data-location-scope="{{ d.location_scope | default('panel_only') }}">
           <td class="frame-cell" data-fid="{{ d.frame_id }}">{{ d.frame_id }}</td>
           <td>{{ d.module_id }}</td>
+          <td>{{ d.location_scope | default('panel_only') }}</td>
           <td><span class="badge b-{{ d.severity_bucket }}">{{ d.severity_bucket }}</span></td>
           <td>{{ d.severity_score }}</td>
           <td>{{ d.extent }}</td>
@@ -172,6 +244,16 @@ document.querySelectorAll('#dets th').forEach((th, col) => {
     rows.forEach(r => tbody.appendChild(r));
   });
 });
+
+const scopeFilter = document.getElementById('scope-filter');
+if (scopeFilter) {
+  scopeFilter.addEventListener('change', () => {
+    const wanted = scopeFilter.value;
+    document.querySelectorAll('#dets tbody tr').forEach(row => {
+      row.style.display = wanted === 'all' || row.dataset.locationScope === wanted ? '' : 'none';
+    });
+  });
+}
 
 // Lightbox.
 const lb = document.getElementById('lb');

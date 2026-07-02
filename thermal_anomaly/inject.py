@@ -15,6 +15,7 @@ import dataclasses
 from typing import Any, Callable
 
 import numpy as np
+from scipy.ndimage import binary_erosion
 
 from .preprocess import PreprocessedFrame
 from .score import Candidate, ScoredFrame
@@ -67,13 +68,13 @@ def _random_panel_location(
         candidates = seg.modules
     rng.shuffle(candidates)  # type: ignore[arg-type]
     for module in candidates:
-        x, y, w, h = module.bbox
-        cx_lo, cx_hi = x + radius, x + w - radius
-        cy_lo, cy_hi = y + radius, y + h - radius
-        if cx_lo >= cx_hi or cy_lo >= cy_hi:
+        safe = binary_erosion(module.mask, structure=np.ones((radius * 2 + 1, radius * 2 + 1), dtype=bool))
+        ys, xs = np.where(safe)
+        if xs.size == 0:
             continue
-        cx = int(rng.integers(cx_lo, cx_hi))
-        cy = int(rng.integers(cy_lo, cy_hi))
+        index = int(rng.integers(0, xs.size))
+        cx = int(xs[index])
+        cy = int(ys[index])
         return cx, cy
     return None
 
