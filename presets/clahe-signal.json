@@ -1,0 +1,6 @@
+{
+  "score": {
+    "signal": "clahe",
+    "fuse_channels": ["zscore", "white_tophat"]
+  }
+}

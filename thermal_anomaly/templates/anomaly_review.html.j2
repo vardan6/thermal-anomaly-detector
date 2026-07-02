@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anomaly Review - {{ manifest.run_id }}</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f4efe7;
+    --ink: #1c1e1a;
+    --muted: #64675e;
+    --card: rgba(255, 250, 241, 0.92);
+    --line: #d8cdbe;
+    --accent: #b04d21;
+    --accent-soft: #f1dccb;
+    --accent-2: #226d63;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Georgia, "Times New Roman", serif;
+    color: var(--ink);
+    background:
+      radial-gradient(circle at top right, rgba(255, 203, 156, 0.42), transparent 28%),
+      linear-gradient(180deg, #efe4d3 0%, var(--bg) 40%, #f8f3ec 100%);
+  }
+  a { color: inherit; }
+  main { max-width: 1380px; margin: 0 auto; padding: 28px 18px 42px; }
+  .panel, .subpanel, .preview-shell, .table-shell { background: var(--card); border: 1px solid var(--line); border-radius: 20px; }
+  .hero { padding: 24px; box-shadow: 0 12px 34px rgba(56, 39, 18, 0.08); }
+  .eyebrow { display: inline-block; padding: 5px 11px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; }
+  h1, h2, h3, p { margin: 0; }
+  p { line-height: 1.5; }
+  .hero-grid, .stats, .controls, .layout, .frame-meta { display: grid; gap: 14px; }
+  .hero-grid { grid-template-columns: 2fr 1fr; margin-top: 18px; }
+  .stats { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); margin-top: 18px; }
+  .subpanel { padding: 16px; }
+  .label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .value { margin-top: 6px; font-size: 1.16rem; }
+  .mini-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; font-size: 0.92rem; }
+  .mini-links a { text-decoration: none; color: var(--accent-2); }
+  .mini-links a:hover { text-decoration: underline; }
+  .controls { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin: 22px 0 18px; }
+  .controls label { display: grid; gap: 6px; font-size: 0.82rem; color: var(--muted); }
+  .controls input, .controls select {
+    width: 100%;
+    font: inherit;
+    padding: 10px 11px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: rgba(255,255,255,0.78);
+    color: var(--ink);
+  }
+  .layout { grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); align-items: start; }
+  .frame-list { max-height: 72vh; overflow: auto; padding: 10px; display: grid; gap: 10px; }
+  .frame-item {
+    width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 16px; background: rgba(255,255,255,0.72);
+    padding: 10px; cursor: pointer; display: grid; gap: 10px;
+  }
+  .frame-item.active { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(176, 77, 33, 0.15); }
+  .frame-item img { width: 100%; display: block; border-radius: 12px; border: 1px solid var(--line); background: #fff; aspect-ratio: 4 / 3; object-fit: cover; }
+  .frame-item .topline { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .frame-item .fid { font-weight: 600; word-break: break-all; }
+  .badge { display: inline-block; padding: 0.18rem 0.55rem; border-radius: 999px; font-size: 0.74rem; font-weight: 600; }
+  .good, .low { background: rgba(46, 125, 50, 0.14); color: #2e7d32; }
+  .fair, .med { background: rgba(249, 168, 37, 0.18); color: #9b6c02; }
+  .poor, .high { background: rgba(198, 40, 40, 0.15); color: #b12d2d; }
+  .preview-shell { padding: 16px; }
+  .preview-top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  .preview-stage { margin-top: 14px; }
+  .preview-stage img { width: 100%; display: block; border-radius: 16px; border: 1px solid var(--line); background: #fff; max-height: 62vh; object-fit: contain; }
+  .frame-meta { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-top: 14px; }
+  .detail-layout { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(280px, 0.9fr); gap: 18px; align-items: start; }
+  .detail-panel { padding: 14px; display: grid; gap: 14px; }
+  .detail-nav { display: flex; gap: 8px; flex-wrap: wrap; }
+  .detail-nav button {
+    font: inherit; padding: 9px 12px; border-radius: 999px; border: 1px solid var(--line);
+    background: rgba(255,255,255,0.78); color: var(--ink); cursor: pointer;
+  }
+  .detail-nav button:disabled { opacity: 0.45; cursor: default; }
+  .detail-grid { display: grid; gap: 10px; }
+  .detail-kv { display: grid; gap: 4px; padding: 12px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255,255,255,0.62); }
+  .detail-list { margin: 0; padding-left: 1.1rem; color: var(--muted); }
+  .detail-list li + li { margin-top: 0.32rem; }
+  .table-shell { margin-top: 18px; padding: 14px; }
+  .flow-strip { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 12px; }
+  .flow-pill {
+    padding: 0.42rem 0.72rem; border-radius: 999px; border: 1px solid var(--line);
+    background: rgba(255,255,255,0.72); font-size: 0.82rem; color: var(--muted);
+  }
+  .tablewrap { max-height: 40vh; overflow: auto; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,0.62); }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th, td { text-align: left; padding: 0.45rem 0.55rem; border-bottom: 1px solid rgba(120, 110, 95, 0.15); }
+  th { position: sticky; top: 0; background: #faf4eb; z-index: 1; }
+  tr[data-hidden="true"] { display: none; }
+  tr.is-selected { background: rgba(176, 77, 33, 0.1); }
+  tr:hover { background: rgba(34, 109, 99, 0.08); cursor: pointer; }
+  code { font-family: "Courier New", monospace; font-size: 0.9rem; }
+  .empty { color: var(--muted); font-style: italic; }
+  @media (max-width: 980px) {
+    .hero-grid, .layout { grid-template-columns: 1fr; }
+    .frame-list { max-height: none; }
+    .preview-stage img { max-height: 40vh; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <section class="panel hero">
+    <span class="eyebrow">Anomaly review</span>
+    <h1 style="margin-top: 10px;">Browse anomalies by frame first</h1>
+    <p style="margin-top: 10px;">
+      This page is the full browse-first review surface over <code>{{ manifest_name }}</code>.
+      Start on a frame, inspect its overlay, then step through its detections without leaving the run output.
+    </p>
+    <div class="hero-grid">
+      <div class="subpanel">
+        <div class="label">Run</div>
+        <div class="value"><code>{{ manifest.run_id }}</code></div>
+        <p style="margin-top: 12px; color: var(--muted);">
+          {{ manifest.created_utc }} · variant <code>{{ manifest.variant_id }}</code> · input <code>{{ manifest.input_dir }}</code>
+        </p>
+        <div class="mini-links">
+          <a href="{{ report_name }}">Summary report</a>
+          <a href="{{ manifest_name }}">Manifest JSON</a>
+          <a href="{{ detections_json_name }}">Detections JSON</a>
+          <a href="{{ detections_csv_name }}">Detections CSV</a>
+        </div>
+      </div>
+      <div class="subpanel">
+        <div class="label">Review flow</div>
+        <p style="margin-top: 8px; color: var(--muted);">
+          Frames with detections sort first, then by highest severity. Filters narrow both the frame strip and detection table in place.
+        </p>
+      </div>
+    </div>
+    <div class="stats">
+      {% for label, key in [
+        ("Frames", "frames"),
+        ("Detections", "detections"),
+        ("Frames w/ det.", "frames_with_detections"),
+        ("Degraded seg", "degraded_segmentation"),
+        ("Warnings", "quality_flagged")
+      ] %}
+      <div class="subpanel">
+        <div class="label">{{ label }}</div>
+        <div class="value">{{ counts.get(key, 0) }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="controls">
+    <label>
+      Search frame / module / detection
+      <input id="search" type="search" placeholder="e.g. t/0001 or m000">
+    </label>
+    <label>
+      Severity bucket
+      <select id="severity-filter">
+        <option value="all">All severities</option>
+        <option value="high">High</option>
+        <option value="med">Med</option>
+        <option value="low">Low</option>
+      </select>
+    </label>
+    <label>
+      Location scope
+      <select id="scope-filter">
+        <option value="all">All scopes</option>
+        <option value="panel_only">Panel only</option>
+        <option value="outside_panel_scope">Outside panel scope</option>
+      </select>
+    </label>
+    <label>
+      RGB tag
+      <select id="rgb-filter">
+        <option value="all">All RGB tags</option>
+        <option value="thermal_only">thermal_only</option>
+        <option value="visible_in_both">visible_in_both</option>
+      </select>
+    </label>
+  </section>
+
+  <section class="layout">
+    <aside class="panel">
+      <div class="frame-list" id="frame-list">
+        {% for frame in frames %}
+        <button
+          class="frame-item{% if loop.first %} active{% endif %}"
+          type="button"
+          data-frame-id="{{ frame.frame_id }}"
+          data-detection-count="{{ frame.detection_count }}"
+          data-top-severity="{{ frame.top_severity }}"
+          data-grade="{{ frame.profile.worst_grade | default('unknown') }}"
+          data-preview-image="{{ frame.preview_image or '' }}"
+          data-thermal-path="{{ frame.thermal_path or '' }}"
+          data-rgb-path="{{ frame.rgb_path or '' }}"
+        >
+          {% if frame.preview_image %}
+          <img src="{{ frame.preview_image }}" alt="preview {{ frame.frame_id }}" loading="lazy">
+          {% endif %}
+          <div class="topline">
+            <div class="fid">{{ frame.frame_id }}</div>
+            {% if frame.profile.worst_grade %}
+            <span class="badge {{ frame.profile.worst_grade }}">{{ frame.profile.worst_grade }}</span>
+            {% endif %}
+          </div>
+          <div style="font-size: 0.82rem; color: var(--muted);">
+            {{ frame.detection_count }} detection(s) · top severity {{ frame.top_severity }}
+          </div>
+        </button>
+        {% endfor %}
+      </div>
+    </aside>
+
+    <div>
+      <section class="preview-shell">
+        <div class="detail-layout">
+          <div>
+            <div class="preview-top">
+              <div>
+                <div class="eyebrow">Selected frame</div>
+                <h2 id="selected-frame" style="margin-top: 10px;">{{ frames[0].frame_id if frames else 'No frames' }}</h2>
+              </div>
+              <div class="mini-links">
+                <a id="open-thermal" href="{{ frames[0].thermal_path if frames else '#' }}" target="_blank" rel="noopener">Open thermal</a>
+                <a id="open-rgb" href="{{ frames[0].rgb_path if frames and frames[0].rgb_path else '#' }}" target="_blank" rel="noopener"{% if not frames or not frames[0].rgb_path %} style="display:none"{% endif %}>Open RGB</a>
+              </div>
+            </div>
+            <div class="preview-stage">
+              {% if frames and frames[0].preview_image %}
+              <img id="selected-preview" src="{{ frames[0].preview_image }}" alt="Selected frame preview">
+              {% else %}
+              <p class="empty" id="selected-empty">No preview image for this frame.</p>
+              <img id="selected-preview" src="" alt="" style="display:none">
+              {% endif %}
+            </div>
+            <div class="frame-meta">
+              <div class="subpanel">
+                <div class="label">Detections</div>
+                <div class="value" id="selected-count">{{ frames[0].detection_count if frames else 0 }}</div>
+              </div>
+              <div class="subpanel">
+                <div class="label">Top severity</div>
+                <div class="value" id="selected-top">{{ frames[0].top_severity if frames else 0 }}</div>
+              </div>
+              <div class="subpanel">
+                <div class="label">Quality grade</div>
+                <div class="value" id="selected-grade">{{ frames[0].profile.worst_grade if frames and frames[0].profile.worst_grade else 'n/a' }}</div>
+              </div>
+            </div>
+          </div>
+          <aside class="subpanel detail-panel">
+            <div class="preview-top">
+              <div>
+                <div class="eyebrow">Detection detail</div>
+                <h3 id="selected-detection" style="margin-top: 10px;">{% if detections %}{{ detections[0].detection_id }}{% else %}No detections{% endif %}</h3>
+              </div>
+              <div class="mini-links">
+                <a id="copy-deeplink" href="#">Deep link</a>
+              </div>
+            </div>
+            <div class="detail-nav">
+              <button id="prev-detection" type="button">Previous anomaly</button>
+              <button id="next-detection" type="button">Next anomaly</button>
+            </div>
+            <p class="empty" id="detail-empty"{% if detections %} style="display:none"{% endif %}>No detection selected for this frame and filter state.</p>
+            <div class="detail-grid" id="detail-grid"{% if not detections %} style="display:none"{% endif %}>
+              <div class="detail-kv">
+                <div class="label">Selection</div>
+                <div class="value" id="detail-selection">{% if detections %}1 of {{ detections | length }} visible anomalies{% else %}0 visible anomalies{% endif %}</div>
+              </div>
+              <div class="detail-kv">
+                <div class="label">Severity</div>
+                <div class="value" id="detail-severity">{% if detections %}{{ detections[0].severity_bucket }} · {{ detections[0].severity_score }}{% else %}n/a{% endif %}</div>
+              </div>
+              <div class="detail-kv">
+                <div class="label">Module / scope</div>
+                <div class="value" id="detail-module-scope">{% if detections %}{{ detections[0].module_id }} · {{ detections[0].location_scope | default('panel_only') }}{% else %}n/a{% endif %}</div>
+              </div>
+              <div class="detail-kv">
+                <div class="label">Taxonomy</div>
+                <div class="value" id="detail-taxonomy">{% if detections %}{{ detections[0].maps_to }}{% else %}n/a{% endif %}</div>
+              </div>
+              <div class="detail-kv">
+                <div class="label">Bounding box</div>
+                <div class="value" id="detail-bbox">{% if detections %}px {{ detections[0].bbox_px }} · norm {{ detections[0].bbox_norm }}{% else %}n/a{% endif %}</div>
+              </div>
+              <div class="detail-kv">
+                <div class="label">Severity axes</div>
+                <ul class="detail-list" id="detail-axes">
+                  {% if detections %}
+                  {% for axis, value in (detections[0].severity_axes or {}).items() %}
+                  <li>{{ axis }}: {{ value }}</li>
+                  {% endfor %}
+                  {% endif %}
+                </ul>
+              </div>
+              <div class="detail-kv">
+                <div class="label">Channel scores</div>
+                <ul class="detail-list" id="detail-channels">
+                  {% if detections %}
+                  {% for channel, value in (detections[0].channel_scores or {}).items() %}
+                  <li>{{ channel }}: {{ value }}</li>
+                  {% endfor %}
+                  {% endif %}
+                </ul>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="table-shell">
+        <div class="preview-top">
+          <div>
+            <div class="eyebrow">Detections</div>
+            <h3 style="margin-top: 10px;">Frame-local browse with global filters</h3>
+          </div>
+          <p style="color: var(--muted); font-size: 0.88rem;">Rows follow the selected frame unless the filters leave it empty. Use <code>J</code>/<code>K</code> or arrow keys to move anomaly-by-anomaly.</p>
+        </div>
+        {% if detections %}
+        <div class="flow-strip">
+          <div class="flow-pill" id="visible-frames-pill">{{ frames | length }} frame(s) visible</div>
+          <div class="flow-pill" id="visible-detections-pill">{{ detections | length }} anomaly row(s) visible</div>
+          <div class="flow-pill" id="frame-match-pill">Frame {{ frames[0].frame_id if frames else 'n/a' }} has {{ frames[0].detection_count if frames else 0 }} visible anomaly row(s)</div>
+        </div>
+        <p class="empty" id="table-empty" style="display:none">No anomaly rows match the current frame and filter state.</p>
+        <div class="tablewrap">
+          <table id="detections">
+            <thead>
+              <tr>
+                <th>frame</th>
+                <th>module</th>
+                <th>severity</th>
+                <th>score</th>
+                <th>extent</th>
+                <th>scope</th>
+                <th>rgb</th>
+                <th>maps_to</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for detection in detections %}
+              <tr
+                data-detection-id="{{ detection.detection_id }}"
+                data-frame-id="{{ detection.frame_id }}"
+                data-module-id="{{ detection.module_id }}"
+                data-severity="{{ detection.severity_bucket }}"
+                data-location-scope="{{ detection.location_scope | default('panel_only') }}"
+                data-rgb-tag="{{ detection.rgb_tag }}"
+                data-search="{{ (detection.frame_id ~ ' ' ~ detection.module_id ~ ' ' ~ detection.detection_id ~ ' ' ~ detection.maps_to ~ ' ' ~ detection.extent) | lower }}"
+                data-row-deeplink="#frame={{ detection.frame_id | urlencode }}&detection={{ detection.detection_id | urlencode }}"
+                {% if loop.first %}data-selected="true" class="is-selected"{% endif %}
+              >
+                <td><code>{{ detection.frame_id }}</code></td>
+                <td>{{ detection.module_id }}</td>
+                <td><span class="badge {{ detection.severity_bucket }}">{{ detection.severity_bucket }}</span></td>
+                <td>{{ detection.severity_score }}</td>
+                <td>{{ detection.extent }}</td>
+                <td>{{ detection.location_scope | default('panel_only') }}</td>
+                <td>{{ detection.rgb_tag }}</td>
+                <td>{{ detection.maps_to }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="empty">No detections in this run.</p>
+        {% endif %}
+      </section>
+    </div>
+  </section>
+</main>
+
+<script>
+const frameButtons = [...document.querySelectorAll('.frame-item')];
+const detectionRows = [...document.querySelectorAll('#detections tbody tr')];
+const searchInput = document.getElementById('search');
+const severityFilter = document.getElementById('severity-filter');
+const scopeFilter = document.getElementById('scope-filter');
+const rgbFilter = document.getElementById('rgb-filter');
+
+const selectedFrame = document.getElementById('selected-frame');
+const selectedPreview = document.getElementById('selected-preview');
+const selectedCount = document.getElementById('selected-count');
+const selectedTop = document.getElementById('selected-top');
+const selectedGrade = document.getElementById('selected-grade');
+const selectedDetection = document.getElementById('selected-detection');
+const openThermal = document.getElementById('open-thermal');
+const openRgb = document.getElementById('open-rgb');
+const selectedEmpty = document.getElementById('selected-empty');
+const prevDetection = document.getElementById('prev-detection');
+const nextDetection = document.getElementById('next-detection');
+const detailEmpty = document.getElementById('detail-empty');
+const detailGrid = document.getElementById('detail-grid');
+const detailSelection = document.getElementById('detail-selection');
+const detailSeverity = document.getElementById('detail-severity');
+const detailModuleScope = document.getElementById('detail-module-scope');
+const detailTaxonomy = document.getElementById('detail-taxonomy');
+const detailBbox = document.getElementById('detail-bbox');
+const detailAxes = document.getElementById('detail-axes');
+const detailChannels = document.getElementById('detail-channels');
+const copyDeeplink = document.getElementById('copy-deeplink');
+const visibleFramesPill = document.getElementById('visible-frames-pill');
+const visibleDetectionsPill = document.getElementById('visible-detections-pill');
+const frameMatchPill = document.getElementById('frame-match-pill');
+const tableEmpty = document.getElementById('table-empty');
+
+const detectionDetails = {{ detections | tojson }};
+const detectionById = Object.fromEntries(detectionDetails.map((detection) => [detection.detection_id, detection]));
+
+let activeFrameId = frameButtons[0]?.dataset.frameId || '';
+let activeDetectionId = detectionRows[0]?.dataset.detectionId || '';
+
+function formatEntries(entries) {
+  const pairs = Object.entries(entries || {});
+  if (!pairs.length) return '<li>n/a</li>';
+  return pairs.map(([key, value]) => `<li>${key}: ${value}</li>`).join('');
+}
+
+function formatList(values) {
+  if (!values?.length) return 'n/a';
+  return values.join(', ');
+}
+
+function buildHash(frameId, detectionId) {
+  const params = new URLSearchParams();
+  if (frameId) params.set('frame', frameId);
+  if (detectionId) params.set('detection', detectionId);
+  const text = params.toString();
+  return text ? `#${text}` : '#';
+}
+
+function updateHash(frameId, detectionId) {
+  const nextHash = buildHash(frameId, detectionId);
+  if (window.location.hash !== nextHash) {
+    history.replaceState(null, '', nextHash);
+  }
+  if (copyDeeplink) copyDeeplink.href = nextHash;
+}
+
+function visibleRows() {
+  return detectionRows.filter((row) => row.dataset.hidden !== 'true');
+}
+
+function visibleRowsForFrame(frameId) {
+  return visibleRows().filter((row) => row.dataset.frameId === frameId);
+}
+
+function visibleFrameButtons() {
+  return frameButtons.filter((button) => button.style.display !== 'none');
+}
+
+function updateFlowSummary() {
+  const rows = visibleRows();
+  const frameRows = visibleRowsForFrame(activeFrameId);
+  if (visibleFramesPill) {
+    visibleFramesPill.textContent = `${visibleFrameButtons().length} frame(s) visible`;
+  }
+  if (visibleDetectionsPill) {
+    visibleDetectionsPill.textContent = `${rows.length} anomaly row(s) visible`;
+  }
+  if (frameMatchPill) {
+    frameMatchPill.textContent = `Frame ${activeFrameId || 'n/a'} has ${frameRows.length} visible anomaly row(s)`;
+  }
+  if (tableEmpty) tableEmpty.style.display = frameRows.length ? 'none' : '';
+}
+
+function renderDetectionDetail(row) {
+  if (!row) {
+    activeDetectionId = '';
+    if (selectedDetection) selectedDetection.textContent = 'No detections';
+    if (detailEmpty) detailEmpty.style.display = '';
+    if (detailGrid) detailGrid.style.display = 'none';
+    if (detailSelection) detailSelection.textContent = '0 visible anomalies';
+    if (prevDetection) prevDetection.disabled = true;
+    if (nextDetection) nextDetection.disabled = true;
+    updateHash(activeFrameId, '');
+    return;
+  }
+
+  const detail = detectionById[row.dataset.detectionId] || {};
+  const rows = visibleRows();
+  const rowIndex = rows.findIndex((candidate) => candidate.dataset.detectionId === row.dataset.detectionId);
+  activeDetectionId = row.dataset.detectionId;
+  if (selectedDetection) selectedDetection.textContent = row.dataset.detectionId;
+  if (detailEmpty) detailEmpty.style.display = 'none';
+  if (detailGrid) detailGrid.style.display = '';
+  if (detailSelection) detailSelection.textContent = `${rowIndex + 1} of ${rows.length} visible anomalies`;
+  if (detailSeverity) detailSeverity.textContent = `${detail.severity_bucket || 'n/a'} · ${detail.severity_score ?? 'n/a'}`;
+  if (detailModuleScope) detailModuleScope.textContent = `${detail.module_id || 'n/a'} · ${detail.location_scope || 'panel_only'}`;
+  if (detailTaxonomy) {
+    const heuristic = detail.maps_to_heuristic ? 'heuristic' : 'manual';
+    const confidence = detail.low_confidence_taxonomy ? 'low confidence' : 'standard confidence';
+    detailTaxonomy.textContent = `${detail.maps_to || 'n/a'} · ${heuristic} · ${confidence}`;
+  }
+  if (detailBbox) {
+    detailBbox.textContent = `px ${formatList(detail.bbox_px)} · norm ${formatList(detail.bbox_norm)}`;
+  }
+  if (detailAxes) detailAxes.innerHTML = formatEntries(detail.severity_axes);
+  if (detailChannels) detailChannels.innerHTML = formatEntries(detail.channel_scores);
+  if (prevDetection) prevDetection.disabled = rowIndex <= 0;
+  if (nextDetection) nextDetection.disabled = rowIndex < 0 || rowIndex >= rows.length - 1;
+  updateHash(activeFrameId, activeDetectionId);
+}
+
+function setActiveFrame(frameId, options = {}) {
+  const { preserveDetection = false, requestedDetectionId = '' } = options;
+  activeFrameId = frameId;
+  frameButtons.forEach((button) => {
+    const active = button.dataset.frameId === frameId;
+    button.classList.toggle('active', active);
+    if (active) {
+      selectedFrame.textContent = frameId;
+      selectedCount.textContent = button.dataset.detectionCount || '0';
+      selectedTop.textContent = button.dataset.topSeverity || '0';
+      selectedGrade.textContent = button.dataset.grade || 'n/a';
+      const preview = button.dataset.previewImage || '';
+      if (preview) {
+        selectedPreview.src = preview;
+        selectedPreview.alt = `Selected frame preview ${frameId}`;
+        selectedPreview.style.display = '';
+        if (selectedEmpty) selectedEmpty.style.display = 'none';
+      } else {
+        selectedPreview.style.display = 'none';
+        if (selectedEmpty) selectedEmpty.style.display = '';
+      }
+      openThermal.href = button.dataset.thermalPath || '#';
+      if (button.dataset.rgbPath) {
+        openRgb.href = button.dataset.rgbPath;
+        openRgb.style.display = '';
+      } else {
+        openRgb.href = '#';
+        openRgb.style.display = 'none';
+      }
+    }
+  });
+  applyFilters({ preserveDetection, requestedDetectionId });
+}
+
+function rowMatchesGlobalFilters(row) {
+  const needle = (searchInput?.value || '').trim().toLowerCase();
+  const severity = severityFilter?.value || 'all';
+  const scope = scopeFilter?.value || 'all';
+  const rgb = rgbFilter?.value || 'all';
+  if (severity !== 'all' && row.dataset.severity !== severity) return false;
+  if (scope !== 'all' && row.dataset.locationScope !== scope) return false;
+  if (rgb !== 'all' && row.dataset.rgbTag !== rgb) return false;
+  if (needle && !row.dataset.search.includes(needle)) return false;
+  return true;
+}
+
+function applyFilters(options = {}) {
+  const { preserveDetection = false, requestedDetectionId = '' } = options;
+  const visibleFrames = new Set();
+  detectionRows.forEach((row) => {
+    const show = rowMatchesGlobalFilters(row) && (!activeFrameId || row.dataset.frameId === activeFrameId);
+    row.dataset.hidden = show ? 'false' : 'true';
+    if (rowMatchesGlobalFilters(row)) visibleFrames.add(row.dataset.frameId);
+  });
+
+  frameButtons.forEach((button) => {
+    const frameId = button.dataset.frameId;
+    const show = visibleFrames.has(frameId) || Number(button.dataset.detectionCount || '0') === 0;
+    button.style.display = show ? '' : 'none';
+  });
+
+  const activeVisible = frameButtons.find((button) => button.dataset.frameId === activeFrameId && button.style.display !== 'none');
+  if (!activeVisible) {
+    const nextVisible = frameButtons.find((button) => button.style.display !== 'none');
+    if (nextVisible && nextVisible.dataset.frameId !== activeFrameId) {
+      setActiveFrame(nextVisible.dataset.frameId, { preserveDetection, requestedDetectionId });
+      return;
+    }
+  }
+
+  const frameRows = visibleRowsForFrame(activeFrameId);
+  const preferredDetectionId = requestedDetectionId || (preserveDetection ? activeDetectionId : '');
+  const chosenRow = frameRows.find((row) => row.dataset.detectionId === preferredDetectionId)
+    || frameRows[0]
+    || visibleRows()[0]
+    || null;
+  detectionRows.forEach((row) => row.classList.toggle('is-selected', row === chosenRow));
+  updateFlowSummary();
+  renderDetectionDetail(chosenRow);
+}
+
+function selectDetectionById(detectionId) {
+  const row = detectionRows.find((candidate) => candidate.dataset.detectionId === detectionId);
+  if (!row) return;
+  setActiveFrame(row.dataset.frameId, { preserveDetection: true, requestedDetectionId: detectionId });
+}
+
+function moveDetection(offset) {
+  const rows = visibleRows();
+  if (!rows.length) return;
+  const currentIndex = rows.findIndex((row) => row.dataset.detectionId === activeDetectionId);
+  const nextIndex = currentIndex < 0 ? 0 : currentIndex + offset;
+  if (nextIndex < 0 || nextIndex >= rows.length) return;
+  selectDetectionById(rows[nextIndex].dataset.detectionId);
+}
+
+function applyHashSelection() {
+  const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const hashFrame = params.get('frame') || '';
+  const hashDetection = params.get('detection') || '';
+  if (hashDetection) {
+    selectDetectionById(hashDetection);
+    return;
+  }
+  if (hashFrame && frameButtons.some((button) => button.dataset.frameId === hashFrame)) {
+    setActiveFrame(hashFrame, { preserveDetection: false });
+  }
+}
+
+frameButtons.forEach((button) => {
+  button.addEventListener('click', () => setActiveFrame(button.dataset.frameId));
+});
+
+detectionRows.forEach((row) => {
+  row.addEventListener('click', () => selectDetectionById(row.dataset.detectionId));
+});
+
+[searchInput, severityFilter, scopeFilter, rgbFilter].forEach((control) => {
+  control?.addEventListener('input', applyFilters);
+  control?.addEventListener('change', applyFilters);
+});
+
+prevDetection?.addEventListener('click', () => moveDetection(-1));
+nextDetection?.addEventListener('click', () => moveDetection(1));
+window.addEventListener('keydown', (event) => {
+  const target = event.target;
+  const isTyping = target instanceof HTMLElement
+    && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA');
+  if (isTyping) return;
+  if (event.key === 'j' || event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+    event.preventDefault();
+    moveDetection(1);
+  } else if (event.key === 'k' || event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+    event.preventDefault();
+    moveDetection(-1);
+  }
+});
+window.addEventListener('hashchange', applyHashSelection);
+
+applyFilters();
+applyHashSelection();
+</script>
+</body>
+</html>

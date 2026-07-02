@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pipeline Demo - {{ demo.frame.frame_id }}</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #eef0ed;
+      --bg-quiet: #e3e5df;
+      --ink: #222421;
+      --muted: #676b63;
+      --soft: #8a8f85;
+      --card: #fbfaf7;
+      --card-quiet: #f5f4ef;
+      --line: #d6d9d1;
+      --line-strong: #c7cbc1;
+      --accent: #465b50;
+      --accent-soft: #e1e7e2;
+      --shadow: rgba(48, 52, 45, 0.08);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Aptos", "Segoe UI", "Helvetica Neue", sans-serif;
+      font-size: 16px;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at top right, rgba(255, 255, 255, 0.72) 0, transparent 28rem),
+        linear-gradient(180deg, var(--bg-quiet) 0%, var(--bg) 42%, #e9ebe5 100%);
+    }
+    main { max-width: 1160px; margin: 0 auto; padding: 28px 20px 48px; }
+    h1, h2, h3 { margin: 0; color: var(--ink); letter-spacing: 0; }
+    h1 { font-size: clamp(2rem, 4vw, 3.25rem); line-height: 0.95; font-weight: 750; }
+    h2 { font-size: clamp(1.35rem, 2vw, 1.8rem); line-height: 1.1; font-weight: 720; }
+    h3 { font-size: 1.02rem; line-height: 1.2; font-weight: 700; }
+    p { margin: 0; line-height: 1.55; color: #30332f; }
+    .hero, .card, .trace { background: color-mix(in srgb, var(--card) 94%, white); border: 1px solid var(--line); border-radius: 14px; }
+    .hero { padding: 28px; box-shadow: 0 18px 44px var(--shadow); }
+    .hero > p { max-width: 74rem; font-size: 1rem; }
+    .hero-grid, .summary, .trace-grid { display: grid; gap: 14px; }
+    .hero-grid { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-top: 24px; }
+    .summary { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin-top: 18px; }
+    .k { font-size: 0.72rem; line-height: 1.2; text-transform: uppercase; letter-spacing: 0.11em; color: var(--soft); font-weight: 700; }
+    .v { font-size: 1.08rem; line-height: 1.28; margin-top: 8px; font-weight: 650; }
+    .card { padding: 18px 20px; background: var(--card); }
+    .trace-list { margin-top: 24px; display: grid; gap: 18px; }
+    .trace { padding: 24px 28px 28px; }
+    .trace-head { display: flex; justify-content: space-between; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+    .stage-tag { display: inline-flex; align-items: center; min-height: 24px; padding: 4px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 0.72rem; line-height: 1; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; }
+    .trace-grid { grid-template-columns: minmax(0, 1.2fr) minmax(280px, 0.8fr); margin-top: 20px; }
+    .values { display: grid; gap: 8px; font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace; font-size: 0.86rem; line-height: 1.45; overflow-wrap: anywhere; }
+    .artifacts { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+    figure { margin: 0; }
+    img { width: 100%; display: block; border-radius: 10px; border: 1px solid var(--line-strong); background: #fff; }
+    figcaption { margin-top: 8px; color: var(--muted); font-size: 0.82rem; line-height: 1.35; }
+    code { font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace; font-size: 0.9em; overflow-wrap: anywhere; }
+    .v code { font-size: 0.82rem; font-weight: 500; }
+    .deep-dive { margin-top: 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--card-quiet); }
+    .deep-dive > summary { cursor: pointer; padding: 12px 16px; font-size: 0.82rem; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); list-style: none; }
+    .deep-dive > summary::-webkit-details-marker { display: none; }
+    .deep-dive > summary::before { content: "▸ "; color: var(--soft); }
+    .deep-dive[open] > summary::before { content: "▾ "; }
+    .deep-dive .deep-body { padding: 0 16px 16px; }
+    .deep-dive .deep-body p { margin-top: 10px; font-size: 0.95rem; }
+    .deep-dive .deep-body p:first-child { margin-top: 0; }
+    .deep-dive .deep-body strong { color: var(--ink); }
+    .impl-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 0.86rem; }
+    .impl-table th, .impl-table td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+    .impl-table th { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--soft); font-weight: 700; }
+    .impl-table tr:last-child td { border-bottom: none; }
+    .impl-table td:first-child { white-space: normal; }
+    .param-note { font-size: 0.78rem; color: var(--muted); font-weight: 400; text-transform: none; letter-spacing: 0; }
+    .step-idx-inline { color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 800; }
+    @media (max-width: 780px) {
+      main { padding: 16px 12px 32px; }
+      .hero, .trace { padding: 20px; }
+      .trace-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  {#- This page is a dumb renderer over the demo trace. Each entry's explainer
+      (canonical index, deep-dive prose, code-path table, parameter table) is
+      attached per step in thermal_anomaly/trace_explain.py and merged into the
+      trace by the demo collector, so the report shows exactly — and only — the
+      steps that executed. No step content is hardcoded here. -#}
+  <main>
+    <section class="hero">
+      <span class="stage-tag">pipeline-demo</span>
+      <h1 style="margin-top: 10px;">{{ demo.frame.frame_id }}</h1>
+      <p style="margin-top: 10px;">
+        Executed variant <code>{{ demo.variant_id }}</code> through the real pipeline path.
+        The page is rendered from <code>{{ trace_name }}</code>, not from a second demo-only implementation.
+      </p>
+      <div class="hero-grid">
+        <div class="card">
+          <div class="k">Input image</div>
+          <div class="v"><code>{{ demo.input_image }}</code></div>
+        </div>
+        <div class="card">
+          <div class="k">Created UTC</div>
+          <div class="v">{{ demo.created_utc }}</div>
+        </div>
+        <div class="card">
+          <div class="k">Resolved channels</div>
+          <div class="v">{{ demo.fuse_channels | join(", ") }}</div>
+        </div>
+        <div class="card">
+          <div class="k">Geometry prototype</div>
+          <div class="v">{{ "enabled" if demo.quad_prototype else "off" }}</div>
+        </div>
+      </div>
+      <div class="summary">
+        <div class="card">
+          <div class="k">Warnings</div>
+          <div class="v">{{ demo.warnings | length }}</div>
+        </div>
+        <div class="card">
+          <div class="k">Detections</div>
+          <div class="v">{{ demo.detections | length }}</div>
+        </div>
+        <div class="card">
+          <div class="k">Segmentation mode</div>
+          <div class="v">{{ "degraded" if demo.segment.degraded else "panel" }}</div>
+        </div>
+        <div class="card">
+          <div class="k">Profile grade</div>
+          <div class="v">{{ demo.profile.worst_grade }}</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="trace-list">
+      {% for entry in demo.trace %}
+      <article class="trace">
+        <div class="trace-head">
+          <div>
+            <span class="stage-tag">{{ entry.stage }}{% if entry.index %} · {{ entry.index }}{% endif %}</span>
+            <h2 style="margin-top: 10px;">{% if entry.index %}<span class="step-idx-inline">{{ entry.index }}</span> {% endif %}{{ entry.name }}</h2>
+          </div>
+          <div class="k">{{ entry.step_id }}</div>
+        </div>
+        <p style="margin-top: 10px;">{{ entry.description }}</p>
+        <p style="margin-top: 8px; color: var(--muted);">{{ entry.rationale }}</p>
+        {% if entry.deep_dive %}
+        <details class="deep-dive">
+          <summary>{% if entry.index %}Step {{ entry.index }} — {% endif %}why this step in depth</summary>
+          <div class="deep-body">
+            {{ entry.deep_dive | safe }}
+            {% if entry.impl %}
+            <p style="margin-top: 16px;"><strong>Code path &mdash; function &rarr; library &rarr; package</strong></p>
+            <table class="impl-table">
+              <thead><tr><th>Call</th><th>Where it lives</th></tr></thead>
+              <tbody>
+                {% for call, source in entry.impl %}
+                <tr><td>{{ call | safe }}</td><td>{{ source }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            {% endif %}
+            {% if entry.params %}
+            <p style="margin-top: 16px;"><strong>Parameters &amp; fixed setup</strong> <span class="param-note">(defaults from <code>config.json</code>; override via config)</span></p>
+            <table class="impl-table">
+              <thead><tr><th>Parameter</th><th>Value / source</th><th>Role</th></tr></thead>
+              <tbody>
+                {% for label, value, note in entry.params %}
+                <tr><td>{{ label | safe }}</td><td>{{ value | safe }}</td><td>{{ note | safe }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            {% endif %}
+          </div>
+        </details>
+        {% endif %}
+        <div class="trace-grid">
+          <div class="card">
+            <h3>Values</h3>
+            <div class="values" style="margin-top: 12px;">
+              {% for key, value in entry["values"].items() %}
+              <div><strong>{{ key }}</strong>: {{ value }}</div>
+              {% endfor %}
+              {% if not entry["values"] %}
+              <div>No scalar values recorded.</div>
+              {% endif %}
+            </div>
+          </div>
+          <div class="card">
+            <h3>Artifacts</h3>
+            <div class="artifacts" style="margin-top: 12px;">
+              {% for name, rel_path in entry["artifacts"].items() %}
+              <figure>
+                <a href="{{ rel_path }}"><img src="{{ rel_path }}" alt="{{ name }}"></a>
+                <figcaption>{{ name }}</figcaption>
+              </figure>
+              {% endfor %}
+              {% if not entry["artifacts"] %}
+              <p>No image artifact for this step.</p>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </article>
+      {% endfor %}
+    </section>
+  </main>
+</body>
+</html>

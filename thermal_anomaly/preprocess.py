@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import cv2
 import numpy as np
@@ -63,17 +65,29 @@ class PreprocessedFrame:
         }
 
 
+PreprocessTraceFn = Callable[[dict[str, Any]], None]
+
+
 # --- individual steps (pure; each reads only config + array) ----------------
+
+
+def _decode_gray_bytes(raw: bytes, label: Path) -> np.ndarray:
+    """Decode pre-read bytes to a single-channel float32 array."""
+    data = np.frombuffer(raw, dtype=np.uint8)
+    img = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        raise FrameDecodeError(f"Could not decode frame: {label}")
+    return img.astype(np.float32)
 
 
 def _decode_gray(path: Path) -> np.ndarray:
     """Decode a frame to a single-channel float32 array (channelize)."""
     # imdecode from bytes keeps us off OS-specific path handling (ADR-0007).
-    data = np.frombuffer(path.read_bytes(), dtype=np.uint8)
-    img = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
-    if img is None:
-        raise FrameDecodeError(f"Could not decode frame: {path}")
-    return img.astype(np.float32)
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise FrameDecodeError(f"Could not read frame: {path}") from exc
+    return _decode_gray_bytes(raw, path)
 
 
 def _resolve_polarity(gray: np.ndarray, polarity: str) -> str:
@@ -140,11 +154,12 @@ def _robust_normalize(clipped: np.ndarray, valid: np.ndarray, mad_scale: float) 
 
 
 def _denoise(signal: np.ndarray, cfg: dict[str, Any]) -> np.ndarray:
-    """Edge-preserving denoise so faint patches survive (bilateral on float32)."""
+    """Edge-preserving denoise so faint patches survive (bilateral on float32).
+    sigma_color_norm is in the units of the MAD-normalized signal (≈±0.67 per MAD)."""
     return cv2.bilateralFilter(
         signal.astype(np.float32),
         d=int(cfg["diameter"]),
-        sigmaColor=float(cfg["sigma_color"]),
+        sigmaColor=float(cfg["sigma_color_norm"]),
         sigmaSpace=float(cfg["sigma_space"]),
     )
 
@@ -167,10 +182,10 @@ def _clahe(signal: np.ndarray, valid: np.ndarray, cfg: dict[str, Any]) -> np.nda
 # --- cache ------------------------------------------------------------------
 
 
-def _cache_key(frame: ThermalFrame, cfg: dict[str, Any]) -> str:
+def _cache_key(source_bytes: bytes, cfg: dict[str, Any]) -> str:
     """``hash(source bytes + preprocess-config + code-version)`` (design §1)."""
     h = hashlib.sha256()
-    h.update(frame.thermal_path.read_bytes())
+    h.update(source_bytes)
     h.update(json.dumps(cfg, sort_keys=True).encode("utf-8"))
     h.update(__version__.encode("utf-8"))
     return h.hexdigest()
@@ -195,14 +210,53 @@ def _load_cached(path: Path, frame_id: str) -> PreprocessedFrame | None:
 
 def _store_cached(path: Path, pre: PreprocessedFrame) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(
-        path,
-        faithful=pre.faithful,
-        clahe=pre.clahe,
-        valid_mask=pre.valid_mask,
-        polarity=pre.polarity,
-        stat_keys=np.array(list(pre.stats.keys())),
-        stat_vals=np.array(list(pre.stats.values()), dtype=np.float64),
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent,
+            prefix=f"{path.stem}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            np.savez_compressed(
+                handle,
+                faithful=pre.faithful,
+                clahe=pre.clahe,
+                valid_mask=pre.valid_mask,
+                polarity=pre.polarity,
+                stat_keys=np.array(list(pre.stats.keys())),
+                stat_vals=np.array(list(pre.stats.values()), dtype=np.float64),
+            )
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
+def _emit_trace(
+    tracer: PreprocessTraceFn | None,
+    *,
+    step_id: str,
+    name: str,
+    description: str,
+    rationale: str,
+    values: dict[str, Any],
+    artifacts: dict[str, np.ndarray] | None = None,
+) -> None:
+    """Emit one stage-owned trace record when a demo collector is attached."""
+    if tracer is None:
+        return
+    tracer(
+        {
+            "stage": "preprocess",
+            "step_id": step_id,
+            "name": name,
+            "description": description,
+            "rationale": rationale,
+            "values": values,
+            "artifacts": artifacts or {},
+        }
     )
 
 
@@ -213,27 +267,103 @@ def preprocess_frame(
     frame: ThermalFrame,
     config: dict[str, Any],
     cache_dir: Path | None = None,
+    tracer: PreprocessTraceFn | None = None,
 ) -> PreprocessedFrame:
     """Run the fixed preprocess chain for one frame, using the keyed disk cache
     when ``cache_dir`` is given. Raises ``FrameDecodeError`` on an undecodable
     frame (caller logs-and-skips, ADR-0002)."""
     cfg = config["preprocess"]
 
+    try:
+        source_bytes = frame.thermal_path.read_bytes()
+    except OSError as exc:
+        raise FrameDecodeError(f"Could not read frame: {frame.thermal_path}") from exc
+
     cache_path: Path | None = None
     if cache_dir is not None:
-        cache_path = Path(cache_dir) / f"{_cache_key(frame, cfg)}.npz"
+        cache_path = Path(cache_dir) / f"{_cache_key(source_bytes, cfg)}.npz"
         cached = _load_cached(cache_path, frame.frame_id)
         if cached is not None:
             return cached
 
-    gray = _decode_gray(frame.thermal_path)
+    gray = _decode_gray_bytes(source_bytes, frame.thermal_path)
+    _emit_trace(
+        tracer,
+        step_id="decode_gray",
+        name="Decode gray image",
+        description="Decode the source image bytes into one grayscale thermal frame.",
+        rationale="Every later preprocess step runs on the decoded grayscale thermal signal.",
+        values={"shape": list(gray.shape), "dtype": str(gray.dtype)},
+        artifacts={"decoded_gray": gray},
+    )
     polarity = _resolve_polarity(gray, cfg["polarity"])
     white_hot = _polarity_normalize(gray, polarity)
+    _emit_trace(
+        tracer,
+        step_id="polarity_normalize",
+        name="Resolve hot polarity",
+        description="Normalize the frame so hotter regions always map to higher values.",
+        rationale="Downstream clipping, normalization, and scoring assume a white-hot signal.",
+        values={"requested_polarity": cfg["polarity"], "resolved_polarity": polarity},
+        artifacts={"white_hot_signal": white_hot},
+    )
     valid = _mask(white_hot, cfg)
+    _emit_trace(
+        tracer,
+        step_id="mask_valid_region",
+        name="Mask overlays and borders",
+        description="Drop border pixels and saturated overlay regions from valid analysis.",
+        rationale="Burned-in overlays and framing edges should not influence robust statistics.",
+        values={"valid_fraction": round(float(valid.mean()), 4)},
+        artifacts={"valid_mask": valid.astype(np.uint8) * 255},
+    )
     clipped, p_lo, p_hi = _robust_clip(white_hot, valid, cfg["clip_percentiles"])
+    _emit_trace(
+        tracer,
+        step_id="robust_clip",
+        name="Clip robust intensity range",
+        description="Clip the white-hot signal to percentiles computed over valid pixels.",
+        rationale="This suppresses extreme tails before robust normalization.",
+        values={"p_lo": round(p_lo, 4), "p_hi": round(p_hi, 4)},
+        artifacts={"clipped_signal": clipped},
+    )
     normalized, median, mad = _robust_normalize(clipped, valid, float(cfg["mad_scale"]))
+    _emit_trace(
+        tracer,
+        step_id="robust_normalize",
+        name="Normalize by median and MAD",
+        description="Center the clipped signal and scale it into robust local intensity units.",
+        rationale="Relative anomaly strength is measured against each frame's own baseline spread.",
+        values={"median": round(median, 4), "mad": round(mad, 4), "mad_scale": float(cfg["mad_scale"])},
+        artifacts={"normalized_signal": normalized},
+    )
     faithful = _denoise(normalized, cfg["denoise"])
+    _emit_trace(
+        tracer,
+        step_id="denoise",
+        name="Edge-preserving denoise",
+        description="Apply bilateral denoising to the robust-normalized signal.",
+        rationale="Noise is reduced while keeping hotspot boundaries and faint warm patches intact.",
+        values={
+            "diameter": int(cfg["denoise"]["diameter"]),
+            "sigma_color_norm": float(cfg["denoise"]["sigma_color_norm"]),
+            "sigma_space": float(cfg["denoise"]["sigma_space"]),
+        },
+        artifacts={"faithful_signal": faithful},
+    )
     clahe = _clahe(faithful, valid, cfg["clahe"])
+    _emit_trace(
+        tracer,
+        step_id="clahe",
+        name="Build CLAHE parallel layer",
+        description="Create a contrast-enhanced visualization layer from the denoised signal.",
+        rationale="The CLAHE branch exposes faint diffuse warmth for inspection and optional scoring.",
+        values={
+            "clip_limit": float(cfg["clahe"]["clip_limit"]),
+            "tile_grid": [int(v) for v in cfg["clahe"]["tile_grid"]],
+        },
+        artifacts={"clahe_signal": clahe},
+    )
 
     pre = PreprocessedFrame(
         frame_id=frame.frame_id,

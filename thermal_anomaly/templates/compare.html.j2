@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thermal Anomaly — Method Comparison</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 1.5rem; line-height: 1.45; }
+  h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.1rem; margin: 1.75rem 0 .6rem; border-bottom: 1px solid #8884; padding-bottom: .2rem; }
+  .meta { color: #888; font-size: .85rem; margin-bottom: 1rem; }
+  .links { display: flex; flex-wrap: wrap; gap: .75rem; margin: .9rem 0 1.2rem; font-size: .9rem; }
+  .links a { color: #4a90d9; text-decoration: none; }
+  .links a:hover { text-decoration: underline; }
+  table { border-collapse: collapse; width: 100%; font-size: .82rem; }
+  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #8883; }
+  th { cursor: pointer; user-select: none; position: sticky; top: 0; background: Canvas; }
+  th:hover { color: #4a90d9; }
+  .tablewrap { max-height: 60vh; overflow: auto; border: 1px solid #8884; border-radius: 8px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .note { color: #888; font-size: .82rem; margin: .45rem 0 1rem; }
+  .na { color: #aaa; font-style: italic; }
+  .best { font-weight: 600; color: #2e7d32; }
+  .channels { display: flex; flex-wrap: wrap; gap: .2rem; }
+  .chip { background: #8882; border-radius: 4px; padding: .05rem .35rem; font-size: .72rem; }
+  .agreement-matrix { font-size: .82rem; }
+  .agreement-matrix td, .agreement-matrix th { padding: .3rem .6rem; }
+</style>
+</head>
+<body>
+<h1>Method Comparison</h1>
+<div class="meta">{{ created_utc }} · {{ scorecard | length }} variant(s) · <code>{{ runs_dir }}</code></div>
+<div class="links">
+  <a href="comparison.json">Comparison JSON</a>
+</div>
+
+<h2>Method Scorecard</h2>
+<p class="note">Sorted by mean detections/frame ascending. A good detector stays quiet on the normal-heavy corpus (evaluation-strategy.md Pillar 1). Bold = best per column.</p>
+<div class="tablewrap">
+<table id="scorecard-tbl">
+  <thead>
+    <tr>
+      <th onclick="sortTable(this,0)">Method ↕</th>
+      <th onclick="sortTable(this,1)">Channels</th>
+      <th onclick="sortTable(this,2)">FP/frame mean ↕</th>
+      <th onclick="sortTable(this,3)">FP/frame p95 ↕</th>
+      <th onclick="sortTable(this,4)">Total detections ↕</th>
+      <th onclick="sortTable(this,5)">OK frames</th>
+      <th onclick="sortTable(this,6)">Agree w/ default ↕</th>
+      <th onclick="sortTable(this,7)">ms/frame ↕</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% set best_fp = scorecard | map(attribute='fp_per_frame_mean') | min %}
+  {% set best_p95 = scorecard | map(attribute='fp_per_frame_p95') | min %}
+  {% for row in scorecard %}
+  <tr>
+    <td>{{ row.method }}</td>
+    <td><span class="channels">{% for ch in row.fused_channels %}<span class="chip">{{ ch }}</span>{% endfor %}</span></td>
+    <td class="num{% if row.fp_per_frame_mean == best_fp %} best{% endif %}">{{ "%.3f" | format(row.fp_per_frame_mean) }}</td>
+    <td class="num{% if row.fp_per_frame_p95 == best_p95 %} best{% endif %}">{{ "%.0f" | format(row.fp_per_frame_p95) }}</td>
+    <td class="num">{{ row.total_detections }}</td>
+    <td class="num">{{ row.ok_frames }}</td>
+    <td class="num">{% if row.agreement_with_default is not none %}{{ "%.3f" | format(row.agreement_with_default) }}{% else %}<span class="na">—</span>{% endif %}</td>
+    <td class="num">{% if row.ms_per_frame is not none %}{{ "%.1f" | format(row.ms_per_frame) }}{% else %}<span class="na">—</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+{% if agreement %}
+<h2>Pairwise Frame-Level Agreement</h2>
+<p class="note">agreement_rate = frames_both_fired / frames_either_fired (Jaccard on fired-frames). 1.0 = both silent or always agree; 0.0 = never overlap.</p>
+<div class="tablewrap">
+<table class="agreement-matrix" id="agree-tbl">
+  <thead>
+    <tr>
+      <th>Method A</th>
+      <th>Method B</th>
+      <th onclick="sortTable(this,2)">Agree rate ↕</th>
+      <th onclick="sortTable(this,3)">Both fired ↕</th>
+      <th onclick="sortTable(this,4)">Either fired ↕</th>
+      <th onclick="sortTable(this,5)">Shared frames</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for key, rec in agreement.items() %}
+  {% set parts = key.split(':') %}
+  <tr>
+    <td>{{ parts[0] }}</td>
+    <td>{{ parts[1] }}</td>
+    <td class="num">{{ "%.3f" | format(rec.agreement_rate) }}</td>
+    <td class="num">{{ rec.both_fired }}</td>
+    <td class="num">{{ rec.either_fired }}</td>
+    <td class="num">{{ rec.shared_frames }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+
+<script>
+function sortTable(th, col) {
+  const tbl = th.closest('table');
+  const tbody = tbl.querySelector('tbody');
+  const rows = Array.from(tbody.querySelectorAll('tr'));
+  const asc = th.dataset.asc !== '1';
+  rows.sort((a, b) => {
+    const av = a.cells[col].textContent.trim();
+    const bv = b.cells[col].textContent.trim();
+    const an = parseFloat(av), bn = parseFloat(bv);
+    if (!isNaN(an) && !isNaN(bn)) return asc ? an - bn : bn - an;
+    return asc ? av.localeCompare(bv) : bv.localeCompare(av);
+  });
+  rows.forEach(r => tbody.appendChild(r));
+  th.dataset.asc = asc ? '1' : '0';
+}
+</script>
+</body>
+</html>
