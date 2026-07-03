@@ -45,6 +45,7 @@ from .temporal import link_detections
 from .inject import SweepFrame, sensitivity_sweep
 from .preprocess import FrameDecodeError, PreprocessedFrame, preprocess_frame
 from .profiler import profile_frame
+from .register import estimate_homography, registration_overlay
 from .score import ScoredFrame, score_frame
 from .trace_explain import get_explainer
 from .segment import SegmentationResult, extract_module_components, segment_frame
@@ -261,6 +262,37 @@ def _write_debug_artifacts(
     }
 
 
+def _emit_register_trace(
+    collector: DemoTraceCollector,
+    frame: ThermalFrame,
+    pre: PreprocessedFrame,
+    config: dict[str, Any],
+) -> None:
+    """Emit the register step: estimate RGB↔thermal H and overlay warped-RGB edges
+    on thermal edges (Q2 gate visual, ADR-0009). No paired RGB → a loud skip note,
+    since RGB is the primary segmentation source once SAM-on-RGB lands."""
+    base = {"stage": "register", "step_id": "register_homography", "name": "Register RGB↔thermal"}
+    description = "Estimate the homography H mapping RGB pixels into thermal space (ADR-0009 register stage)."
+    rationale = "SAM segments on RGB; H is the bridge that warps the RGB panel mask into thermal for scoring."
+    if not frame.has_rgb:
+        collector.emit({**base, "description": description, "rationale": rationale,
+                        "values": {"skipped": True, "reason": "no paired RGB frame"}})
+        return
+
+    rgb_bgr = cv2.imdecode(np.frombuffer(frame.rgb_path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+    if rgb_bgr is None:
+        collector.emit({**base, "description": description, "rationale": rationale,
+                        "values": {"skipped": True, "reason": f"could not decode RGB: {frame.rgb_path}"}})
+        return
+
+    thermal_u8 = _to_u8(pre.clahe, pre.valid_mask)
+    reg_cfg = config["register"]
+    result = estimate_homography(rgb_bgr, thermal_u8, reg_cfg)
+    overlay = registration_overlay(rgb_bgr, thermal_u8, result, reg_cfg)
+    collector.emit({**base, "description": description, "rationale": rationale,
+                    "values": result.summary(), "artifacts": {"register_overlay_png": overlay}})
+
+
 def _sample_frame_indices(total: int, sample_count: int) -> set[int]:
     """Select a deterministic, evenly spaced sample across the full run."""
     if total <= 0 or sample_count <= 0:
@@ -284,16 +316,50 @@ def _variant_config(base: dict[str, Any], fuse_channels: list[str]) -> dict[str,
     return {**base, "score": {**base["score"], "fuse_channels": list(fuse_channels)}}
 
 
+def _frame_at_root(input_path: Path, root: Path, config: dict[str, Any]) -> ThermalFrame | None:
+    """The discovered frame for ``input_path`` under ``root``, or None if absent.
+
+    Pairs only this frame (`pair_one`) rather than the whole tree, so an unrelated
+    frame's ambiguity under a broad climbed root never aborts single-frame resolution.
+    """
+    input_path = input_path.resolve()
+    thermal_exts = {e.lower() for e in config["loader"]["thermal_extensions"]}
+    if root.resolve() not in input_path.parents:
+        return None
+    if input_path.suffix.lower() not in thermal_exts:
+        return None
+    return ThermalSource(root, config["loader"]).pair_one(input_path)
+
+
 def _single_frame_from_input(path: Path, config: dict[str, Any]) -> tuple[ThermalFrame, Path]:
-    """Resolve one CLI input file through the same loader discovery/pairing logic."""
+    """Resolve one CLI input file through the same loader discovery/pairing logic.
+
+    Registration (ADR-0009) needs the paired RGB, but the corpus keeps RGB in a
+    sibling dir (`<track>/thermal/<file>`, `<track>/rgb/<file>`), so a parent-only
+    scope never pairs it. Climb (bounded) to the nearest ancestor at which *this
+    frame* actually gains an RGB pair; if none does, keep the parent-scoped result
+    so the frame id stays anchored to the input's own dir. Full corpus pairing is
+    hardened separately (roadmap)."""
     input_path = Path(path).resolve()
     if not input_path.is_file():
         raise FileNotFoundError(f"input image not found: {input_path}")
-    source = ThermalSource(input_path.parent, config["loader"])
-    for frame in source.frames():
-        if frame.thermal_path.resolve() == input_path:
-            return frame, source.root
-    raise ConfigError(f"input image is not a supported thermal frame: {input_path}")
+
+    parent = input_path.parent
+    base_frame = _frame_at_root(input_path, parent, config)
+    if base_frame is None:
+        raise ConfigError(f"input image is not a supported thermal frame: {input_path}")
+    if base_frame.has_rgb:
+        return base_frame, parent
+
+    root = parent
+    for _ in range(2):  # climb at most 2 levels (thermal/ -> track/)
+        if root.parent == root:
+            break
+        root = root.parent
+        frame = _frame_at_root(input_path, root, config)
+        if frame is not None and frame.has_rgb:
+            return frame, root
+    return base_frame, parent
 
 
 def _process_one_frame(
@@ -799,6 +865,7 @@ def _pipeline_demo(args: argparse.Namespace) -> int:
                 "artifacts": {},
             }
         )
+        _emit_register_trace(collector, frame, pre, variant_config)
         seg = segment_frame(pre, variant_config, tracer=collector.emit)
         scored = score_frame(pre, seg, variant_config, tracer=collector.emit)
         detections = characterize_frame(scored, seg, frame, pre.shape, variant_config)

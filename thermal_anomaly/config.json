@@ -21,6 +21,19 @@
       "tile_grid": [8, 8]
     }
   },
+  "register": {
+    "method": "ecc_edges",
+    "edge": {
+      "canny_low": 50,
+      "canny_high": 150,
+      "blur_sigma": 1.5
+    },
+    "ecc": {
+      "max_iterations": 200,
+      "epsilon": 1e-6
+    },
+    "correspondences": []
+  },
   "segment": {
     "backends": ["intensity_band", "geometric"],
     "min_confidence": 0.3,

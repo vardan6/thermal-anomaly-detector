@@ -8,8 +8,14 @@
 ## Problem
 
 Detect thermal anomalies on solar panels from a thermal-camera image corpus
-(paired RGB available, optional). The provided corpus is ~357 paired frames,
+(paired RGB available). The provided corpus is ~357 paired frames,
 track `92`, **non-radiometric 8-bit grayscale**, ground-oblique, evening capture.
+
+**Task priority (ADR-0009).** The **primary task is isolating the panel inner area**
+(module face, frame/mullion excluded) and finding anomalies **on that panel area**.
+Detecting anomalies **outside the panel** is a **secondary task**, addressed only
+after the primary path works. Correct panel segmentation is the binding constraint —
+paired RGB is treated as a **required** segmentation input, not optional.
 
 ## What an anomaly is here (confirmed against user-marked frames)
 
@@ -27,19 +33,23 @@ track `92`, **non-radiometric 8-bit grayscale**, ground-oblique, evening capture
 ## Functional requirements `[NOW]`
 
 1. **Ingest** an images directory (recursive PNG autodiscovery); run with bundled
-   defaults and **zero required config**. Paired RGB consumed when present.
+   defaults and **zero required config**. Paired RGB is **required for the SAM
+   primary segmentation path** (ADR-0009); the classical no-GPU fallback runs
+   thermal-only when RGB is absent.
 2. **Profile** input quality and emit an **advisory** report (sharpness/blur,
    saturation, contrast/dynamic-range, per-frame size/cost). Never gates.
 3. **Preprocess** every frame through a fixed, all-on, config-driven chain;
    parameters derived from per-image robust stats (no magic literals).
-4. **Segment** panels/modules (classical: geometric + intensity-band), with a
-   **full-frame degraded-mode fallback** when confidence is low. Never halts.
-   Each panel is processed **separately** as its true **trapezoid/polygon** shape
-   (ground-oblique views are not rectangular), scored on the **panel face only with
-   the frame/border excluded**. Panels **clipped by the image border are skipped**
-   (overlapping capture means each panel is whole in some frame); recovering edge
-   panels is a multi-frame concern, not mandatory. Panel **edges** are a separate
-   anomaly type for later, not a face hit. See ADR-0008 +
+4. **Segment** panels/modules. **Primary path (ADR-0009): SAM on the paired RGB
+   image → per-module masks → frame/border stripped → warped into thermal space via
+   a calibrated RGB↔thermal homography.** Each panel is processed **separately** on
+   the **panel face only with the frame/border excluded**. Panels **clipped by the
+   image border are skipped** (overlapping capture means each panel is whole in some
+   frame); recovering edge panels is a multi-frame concern, not mandatory. Panel
+   **edges** are a separate anomaly type for later, not a face hit. A frame where no
+   panels are found is a **loud skip/flag, not a silent full-frame pass**. The
+   classical geometric + intensity-band backends (with the ADR-0008 quad geometry)
+   remain as a **no-GPU fallback**. See ADR-0009/ADR-0008 +
    `docs/research/panel-segmentation-geometry.md`.
 5. **Score** candidates with the default **hot ensemble** (local robust z-score +
    white top-hat + per-region Otsu), **gated to panel area**, fused OR with

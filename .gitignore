@@ -28,6 +28,14 @@ htmlcov/
 # Run artifacts
 outputs/
 
+# Local cloned third-party code
+sam3/
+
+# Model checkpoints (SAM etc. — fetched on demand, not versioned)
+*.pt
+*.pth
+checkpoints/.cache/
+
 # docs/requirements/
 # docs/design/
 # docs/adr/

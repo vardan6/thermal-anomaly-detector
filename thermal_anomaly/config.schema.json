@@ -108,6 +108,48 @@
         }
       }
     },
+    "register": {
+      "type": "object",
+      "description": "RGB↔thermal homography estimation (design §1 register, ADR-0009). Bridges the paired sensors so an RGB-space SAM mask can be warped into thermal pixel space; the riskiest new component (Q2 gate). Optional block — absent configs skip registration.",
+      "additionalProperties": false,
+      "required": ["method", "edge", "ecc", "correspondences"],
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": ["ecc_edges", "correspondences"],
+          "description": "'ecc_edges' auto-aligns cross-modal edge maps via ECC. 'correspondences' fits H directly from hand-supplied RGB↔thermal point pairs (reliable once a human has clicked panel corners)."
+        },
+        "edge": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["canny_low", "canny_high", "blur_sigma"],
+          "properties": {
+            "canny_low": {"type": "integer", "minimum": 0, "description": "Canny lower hysteresis threshold for the cross-modal edge map."},
+            "canny_high": {"type": "integer", "minimum": 0, "description": "Canny upper hysteresis threshold for the cross-modal edge map."},
+            "blur_sigma": {"type": "number", "minimum": 0, "description": "Gaussian blur sigma applied to the edge map (widens edges so ECC has a smoother basin). 0 disables."}
+          }
+        },
+        "ecc": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["max_iterations", "epsilon"],
+          "properties": {
+            "max_iterations": {"type": "integer", "minimum": 1, "description": "ECC max iterations before giving up (non-converged → scale-only fallback H, flagged)."},
+            "epsilon": {"type": "number", "exclusiveMinimum": 0, "description": "ECC convergence epsilon on the correlation increment."}
+          }
+        },
+        "correspondences": {
+          "type": "array",
+          "description": "RGB↔thermal point pairs [rgb_x, rgb_y, thermal_x, thermal_y]. Drives the 'correspondences' estimator (≥4 needed) and, when present, supplies the Q2 gate's reprojection-error metric for either method.",
+          "items": {
+            "type": "array",
+            "items": {"type": "number"},
+            "minItems": 4,
+            "maxItems": 4
+          }
+        }
+      }
+    },
     "segment": {
       "type": "object",
       "description": "Classical PanelSegmenter with degraded full-frame fallback (design §1, ADR-0002).",

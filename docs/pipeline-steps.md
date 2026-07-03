@@ -13,8 +13,13 @@
 ## Canonical order (design §1)
 
 ```
-load → profile → preprocess → segment → score → characterize → report
+Current production (run):  load → profile → preprocess → segment → score → characterize → report
+SAM target order:          load → profile → preprocess → register → segment → score → characterize → report
 ```
+
+`register` (Stage R) runs in `pipeline-demo` today and joins `run` when the SAM backend
+consumes `H` (ADR-0009; design §1 register). The pre-register order above is the current
+`run` reality, not the end state.
 
 Every stage is *advisory-and-continuing* (ADR-0002): it warns / skips a bad
 frame, never halts the batch. Main entry point: `thermal-anomaly run --input <dir>`
@@ -43,7 +48,7 @@ an existing sub-step; add new ones at the end of their stage.
 | # | Sub-step | What it does | How to call | Status & source |
 |---|---|---|---|---|
 | 0.1 | Recursive thermal discovery | `rglob` input dir for thermal extensions (`.png`) | `ThermalSource(input_dir, cfg["loader"]).frames()` — `loader.py:88` | **Implemented.** Design §1 `load [NOW]`; roadmap S1 ✓ |
-| 0.2 | RGB pairing | Index RGB candidates by stem; prefer files under an RGB dir (`rgb`/`visible`/`rgb_images`) | `_index_rgb_candidates()` — `loader.py:62` | **Implemented.** Design §1. Weakness: pairs by bare stem across whole tree (roadmap Future #F) |
+| 0.2 | RGB pairing | Match stem *within the thermal frame's track dir* (nearest ancestor holding an RGB-named dir); loose non-RGB-dir files are a fallback bucket, never cross-track; fail loud on ambiguity | `_pair_rgb()` / `_thermal_track_dir()` — `loader.py` | **Implemented + hardened (ADR-0009).** Track-scoped so same-stem frames in different tracks never cross-pair; >1 candidate → `AmbiguousRgbPairingError` instead of a silent guess |
 | 0.3 | Sorting | Frames sorted by stable `frame_id` (deterministic). **No quality/time sort exists or is designed.** | `frames()` sort — `loader.py:107` | **Implemented** (id-sort only) |
 | 0.4 | Stable IDs | `frame_id` = path relative to root, suffix dropped | `_frame_id()` — `loader.py:56` | **Implemented.** Design §5; ADR-0006 |
 | 0.5 | Units / radiometric abstraction | `ThermalFrame` carries `units` + `is_radiometric` so a °C branch slots in | `Units` enum — `loader.py:18` | **Stub/abstraction.** Design §1 (`relative_intensity [NOW]` / `celsius [FUTURE-DATA]`) |
@@ -90,10 +95,36 @@ Entry: `preprocess_frame(frame, config, cache_dir)` — `preprocess.py:237`.
 
 ---
 
+## Stage R — `register` (RGB↔thermal homography, ADR-0009)
+
+Entry: `estimate_homography(rgb, thermal, cfg)` — `register.py`. Runs between
+`preprocess` and `segment` (design §1); bridges the paired sensors so an RGB-space
+SAM mask can be warped into thermal. Advisory-and-continuing: a failed estimate
+returns a flagged scale-only `H`, never raises. **Riskiest new component — Q2 gate.**
+Stage lettered `R` (not a `2.x`/`3.x`) pending a canonical human numbering call.
+
+| # | Sub-step | How to call | Status & source |
+|---|---|---|---|
+| R.1 | Homography `H` (RGB→thermal) + gate overlay | `estimate_homography()`, `registration_overlay()` — `register.py` | **Implemented (AFK build).** `ecc_edges` (ECC on cross-modal edges) + `correspondences` (hand-clicked pairs); `pipeline-demo` `register` step overlays warped-RGB vs thermal edges + reprojection error. HITL Q2 go/no-go pending. ADR-0009 |
+
+---
+
 ## Stage 3 — `segment` (panel finding + degraded fallback)
 
 Entry: `segment_frame(pre, config)` — `segment.py:146`.
-**Detection never requires segmentation.**
+**"Detection never requires segmentation" is historical (classical path only).** Under
+ADR-0009 panel-gating is mandatory and a frame with no panels is a **loud skip**, not a
+full-frame score — the classical no-panels→full-frame fallback is being replaced (roadmap
+"Loud degraded-mode"; ADR-0009 §5).
+
+> **Redesign underway (ADR-0009).** The primary panel source is moving to
+> **SAM-on-RGB + a new `register` (RGB↔thermal homography) stage**; the classical
+> backends below (3.1–3.4) and the quad prototype become the **no-GPU fallback**.
+> This table still reflects current *code* (status truth); rows update when the SAM
+> backend lands. Decision/design/rationale: ADR-0009,
+> `docs/design/pipeline-architecture.md` §1, `docs/research/sam-rgb-segmentation.md`.
+> Row 3.6 ("SAM backend … Documented only [FUTURE-DATA]") is now the **primary
+> [NOW]** target, not deferred.
 
 | # | Sub-step | How to call | Status & source |
 |---|---|---|---|

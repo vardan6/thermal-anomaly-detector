@@ -223,6 +223,34 @@ register_explainer(
 
 
 # ---------------------------------------------------------------------------
+# Stage 2.5 — register (RGB↔thermal homography, ADR-0009)
+# ---------------------------------------------------------------------------
+
+register_explainer(
+    "register_homography",
+    index="R.1",
+    deep_dive=(
+        "<p><strong>What:</strong> Estimates the homography <code>H</code> that maps RGB pixel coordinates into thermal pixel space, so an RGB-space panel mask (the SAM-on-RGB source) can be warped onto the thermal frame.</p>"
+        "<p><strong>How:</strong> The <code>ecc_edges</code> method resizes RGB to the thermal grid, builds cross-modal Canny edge maps (RGB and thermal share panel-frame edges even though intensities are uncorrelated), and runs ECC with a homography motion model; the resize scale is folded back so <code>H</code> maps original RGB coordinates. The <code>correspondences</code> method fits <code>H</code> directly from hand-clicked RGB↔thermal point pairs. The overlay draws thermal edges (green) against warped-RGB edges (magenta); coincident edges go white.</p>"
+        "<p><strong>Why it matters:</strong> This is the riskiest new component (ADR-0009 Q2 gate). A naive resize/paste of the RGB mask is wrong — the FOVs and resolutions differ. If <code>H</code> is unstable across frames or the reprojection error is large, the fallback is to segment directly on thermal. Estimation is advisory: a non-converged fit returns a flagged scale-only <code>H</code>, never crashing the run.</p>"
+    ),
+    impl=(
+        ("<code>estimate_homography()</code> &rarr; <code>registration_overlay()</code>", "thermal_anomaly/register.py (this project)"),
+        ("<code>cv2.Canny()</code>, <code>cv2.findTransformECC(MOTION_HOMOGRAPHY)</code>", "opencv-python-headless (imported as cv2)"),
+        ("<code>cv2.findHomography(RANSAC)</code>, <code>cv2.warpPerspective()</code>, <code>cv2.perspectiveTransform()</code>", "opencv-python-headless (imported as cv2)"),
+    ),
+    params=(
+        ("<code>register.method</code>", "<code>\"ecc_edges\"</code> (default)", "auto edge-ECC, or \"correspondences\" for hand-clicked pairs"),
+        ("<code>register.edge.canny_low/high</code>", "<code>50</code> / <code>150</code> (default)", "cross-modal edge-map thresholds"),
+        ("<code>register.edge.blur_sigma</code>", "<code>1.5</code> (default)", "widen edges so ECC has a smoother basin"),
+        ("<code>register.ecc.max_iterations</code>", "<code>200</code> (default)", "ECC iterations before scale-only fallback"),
+        ("<code>register.ecc.epsilon</code>", "<code>1e-6</code> (default)", "ECC correlation-increment convergence"),
+        ("<code>register.correspondences</code>", "<code>[]</code> (default)", "RGB↔thermal pairs; supply the Q2 reprojection-error metric"),
+    ),
+)
+
+
+# ---------------------------------------------------------------------------
 # Stage 3 — segment (+ geometry prototype sub-steps)
 # ---------------------------------------------------------------------------
 

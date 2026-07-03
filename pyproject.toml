@@ -23,10 +23,25 @@ thermal-anomaly = "thermal_anomaly.cli:main"
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
 research = ["anomalib>=2.0"]
+# SAM-on-RGB / GPU stack (ADR-0009). Pins match the verified RTX 3070 venv.
+# The torch build is CUDA 13.0 (+cu130 local label); install with the PyTorch
+# extra index, otherwise pip cannot fetch the CUDA wheels:
+#   pip install -e '.[gpu]' --extra-index-url https://download.pytorch.org/whl/cu130
+gpu = [
+    "torch==2.12.1",
+    "torchvision==0.27.1",
+    "ultralytics==8.4.85",
+    "clip @ git+https://github.com/ultralytics/CLIP.git@16be45c7062240d445cce764f2afd9454a91ef7e",
+]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+# The `gpu` extra pins the ultralytics CLIP fork by git URL (a direct reference);
+# hatchling refuses direct references unless this is opt-in.
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["thermal_anomaly"]

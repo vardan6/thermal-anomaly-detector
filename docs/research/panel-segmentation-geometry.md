@@ -1,5 +1,13 @@
 # Panel Segmentation Geometry — Per-Module Polygons & Perspective
 
+> **⚠️ Superseded as the primary approach by ADR-0009** (`sam-rgb-segmentation.md`).
+> The classical mask this geometry depends on never cleared `IoU ≥ 0.9` on real
+> oblique frames, so panel segmentation moved to SAM-on-RGB. The **frame-inset
+> primitives** (`inset_polygon` / `rasterize_polygon`) described here are **retained**
+> and reused to strip the frame from a SAM mask; the classical quad path survives only
+> as the no-GPU fallback. Read this for the retained geometry, not as the current
+> primary plan.
+
 > Research/reference. Date: 2026-06-26. Captured from a web research pass on how
 > to segment **individual** PV modules with their true (trapezoidal/polygonal)
 > shape from ground-oblique thermal imagery, and how to handle partial panels at

@@ -59,28 +59,88 @@ def _frame_id(thermal_path: Path, root: Path) -> str:
     return rel.with_suffix("").as_posix()
 
 
-def _closest_rgb(thermal: Path, candidates: list[Path]) -> Path:
-    """Pick the RGB candidate that shares the most ancestor path components with
-    the thermal file, breaking ties that arise when stems collide across unrelated
-    subdirectories (e.g. site1/rgb/f01.png vs site2/rgb/f01.png)."""
-    def _common(a: Path, b: Path) -> int:
-        return sum(p == q for p, q in zip(a.parts, b.parts))
-    return max(candidates, key=lambda c: _common(thermal, c))
+class AmbiguousRgbPairingError(RuntimeError):
+    """Raised when a thermal frame's stem matches more than one RGB candidate
+    within the same track, so pairing cannot be resolved safely. RGB is the
+    primary segmentation source (ADR-0009), so a silent mis-pair would corrupt
+    every downstream stage — fail loud instead of guessing."""
+
+    def __init__(self, thermal: Path, candidates: list[Path]) -> None:
+        listed = "\n  ".join(str(c) for c in candidates)
+        super().__init__(
+            f"Ambiguous RGB pairing for thermal frame {thermal}: "
+            f"{len(candidates)} candidates share stem '{thermal.stem}':\n  {listed}"
+        )
+        self.thermal = thermal
+        self.candidates = candidates
+
+
+def _rgb_track_dir(rgb_path: Path, root: Path, rgb_dir_names: set[str]) -> Path | None:
+    """Track dir owning an RGB file = the directory that contains the recognised
+    RGB-named directory in the file's path (e.g. `.../92/rgb/x.jpg` → `.../92`).
+    None when the file is not under a recognised RGB directory."""
+    for parent in rgb_path.parents:
+        if parent.name.lower() in rgb_dir_names:
+            return parent.parent
+        if parent == root:
+            break
+    return None
+
+
+def _thermal_track_dir(
+    thermal_path: Path, root: Path, rgb_dir_names: set[str]
+) -> Path | None:
+    """Track dir owning a thermal file = the nearest ancestor (up to root) that
+    holds a sibling RGB-named directory (e.g. `.../92/thermal/x.png` → `.../92`,
+    and `.../92/thermal/tt/x.png` → `.../92` too). None when none is found."""
+    for parent in thermal_path.parents:
+        try:
+            has_rgb_sibling = any(
+                child.is_dir() and child.name.lower() in rgb_dir_names
+                for child in parent.iterdir()
+            )
+        except OSError:
+            has_rgb_sibling = False
+        if has_rgb_sibling:
+            return parent
+        if parent == root:
+            break
+    return None
 
 
 def _index_rgb_candidates(
     root: Path, rgb_extensions: set[str], rgb_dir_names: set[str]
-) -> dict[str, list[Path]]:
-    """Map stem → candidate RGB paths, preferring files under an RGB directory."""
-    candidates: dict[str, list[Path]] = {}
+) -> dict[tuple[Path | None, str], list[Path]]:
+    """Map `(track_dir, stem) → RGB paths`. `track_dir` is `None` for files not
+    under a recognised RGB directory (the loose whole-tree fallback bucket)."""
+    candidates: dict[tuple[Path | None, str], list[Path]] = {}
     for path in root.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in rgb_extensions:
             continue
-        in_rgb_dir = any(part.lower() in rgb_dir_names for part in path.parts)
-        bucket = candidates.setdefault(path.stem, [])
-        # Files inside a recognised RGB directory take precedence.
-        bucket.insert(0, path) if in_rgb_dir else bucket.append(path)
+        track = _rgb_track_dir(path, root, rgb_dir_names)
+        candidates.setdefault((track, path.stem), []).append(path)
     return candidates
+
+
+def _pair_rgb(
+    thermal_path: Path,
+    root: Path,
+    rgb_index: dict[tuple[Path | None, str], list[Path]],
+    rgb_dir_names: set[str],
+) -> Path | None:
+    """Resolve one thermal frame's RGB by matching stem *within its track dir*,
+    falling back to loose (non-RGB-dir) files only when the track has none.
+    Fails loud when more than one candidate remains (ADR-0009)."""
+    track = _thermal_track_dir(thermal_path, root, rgb_dir_names)
+    matches = rgb_index.get((track, thermal_path.stem), [])
+    if not matches and track is not None:
+        # Track has no scoped RGB; try loose files, but never pair across tracks.
+        matches = rgb_index.get((None, thermal_path.stem), [])
+    if not matches:
+        return None
+    if len(matches) > 1:
+        raise AmbiguousRgbPairingError(thermal_path, sorted(matches))
+    return matches[0]
 
 
 class ThermalSource:
@@ -104,8 +164,9 @@ class ThermalSource:
                 or thermal_path.suffix.lower() not in self._thermal_exts
             ):
                 continue
-            rgb_matches = rgb_index.get(thermal_path.stem, [])
-            rgb_path = _closest_rgb(thermal_path, rgb_matches) if rgb_matches else None
+            rgb_path = _pair_rgb(
+                thermal_path, self.root, rgb_index, self._rgb_dir_names
+            )
             frames.append(
                 ThermalFrame(
                     frame_id=_frame_id(thermal_path, self.root),
@@ -115,3 +176,17 @@ class ThermalSource:
             )
         frames.sort(key=lambda f: f.frame_id)
         return frames
+
+    def pair_one(self, thermal_path: Path) -> ThermalFrame:
+        """Discover-and-pair a single known thermal frame under this root without
+        iterating the rest of the tree. Used by the single-frame CLI path so an
+        unrelated frame's ambiguity never aborts one frame's resolution; ambiguity
+        for *this* frame still fails loud (`AmbiguousRgbPairingError`)."""
+        thermal_path = Path(thermal_path).resolve()
+        rgb_index = _index_rgb_candidates(self.root, self._rgb_exts, self._rgb_dir_names)
+        rgb_path = _pair_rgb(thermal_path, self.root, rgb_index, self._rgb_dir_names)
+        return ThermalFrame(
+            frame_id=_frame_id(thermal_path, self.root),
+            thermal_path=thermal_path,
+            rgb_path=rgb_path,
+        )

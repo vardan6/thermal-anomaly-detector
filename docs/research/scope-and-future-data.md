@@ -70,11 +70,11 @@ actually build is governed by the **planning/grill-me decisions**, not by a tag:
 | 16-bit TIFF / `.npy` value-preserving read | `[NOW]` if low-effort, else `[FUTURE-DATA]` | cheap radiometric-ready hook |
 | FLIR/DJI/SIYI vendor radiometric extraction | `[FUTURE-DATA]` | recognized + warned, not parsed |
 | Absolute IEC ΔT severity / thresholds | `[FUTURE-DATA]` | needs radiometric data |
-| PatchCore/PaDiM memory-bank scorer | `[NOW]` (thin, off-by-default) | runnable; assumption matches data |
+| PatchCore/PaDiM memory-bank scorer | `[PARKED]` (de-scoped, ADR-0009) | unused research surface; cleanup candidate |
 | Saliency, region-growing refinement | `[FUTURE-DATA]` | adapter now; build if it proves low-hanging fruit |
 | Autoencoder / supervised (YOLO/U-Net/transformer) | `[FUTURE-IDEA]` | needs labels/training |
 | Full 12-class RaptorMaps taxonomy as asserted labels | `[FUTURE-IDEA]` | over-claims on this data |
-| SAM segmentation backend | `[FUTURE-DATA]` | heavy dep, unvalidatable here |
+| SAM-on-RGB segmentation backend | `[NOW]` — **primary path** (ADR-0009) | GPU available; RGB paired; classical path failed. See `sam-rgb-segmentation.md` |
 
 ---
 

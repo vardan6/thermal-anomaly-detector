@@ -1,9 +1,18 @@
 # Thermal Anomaly Detector
 
 Detect **hot, on-cell** thermal anomalies on solar panels from a non-radiometric
-(8-bit) image corpus, with optional paired RGB. Clone-and-run produces overlays,
-per-detection JSON/CSV, and a static HTML report. Behaviour is **advisory and
-never halts** — a bad frame is logged-and-skipped, not the batch.
+(8-bit) image corpus with paired RGB.
+
+> **⚠️ Redesign in progress (ADR-0009).** The original classical segmentation flow
+> **does not solve the task** on the real ground-oblique corpus — panels are
+> perspective trapezoids, adjacent modules merge, and the pipeline silently degrades
+> to full-frame scoring (~22 false positives/frame). The project is being rebuilt
+> around **SAM-on-RGB panel segmentation + an RGB↔thermal homography transfer**
+> (GPU). See `docs/adr/0002-decision-log.md` (ADR-0009),
+> `docs/design/pipeline-architecture.md`, and `docs/research/sam-rgb-segmentation.md`.
+> The command surface below (`compare`, `inject`, `bakeoff`, `patchcore-build`,
+> `anomalib-*`, `--describe`) is **legacy research-platform scaffolding**, parked and
+> slated for cleanup once the SAM path is validated — not the working solution.
 
 Start with the [user guide](docs/user-guide.md). Durable behavior/design
 decisions live in `docs/requirements/`, `docs/design/`, and `docs/adr/`.
@@ -21,6 +30,32 @@ defaults live in `thermal_anomaly/config.json` (schema:
 
 Pass a custom config (JSON or YAML, merged over defaults) with `--config`, and
 choose an output directory with `--out`.
+
+## Inspect one frame (`pipeline-demo`)
+
+To see how a single thermal frame moves through the pipeline — useful for
+eyeballing the RGB↔thermal registration and debugging a detection or a miss —
+run `pipeline-demo` on one thermal image:
+
+```bash
+uv run thermal-anomaly pipeline-demo \
+  --input input/task_images/92/thermal/tt/20260618_182627_567.png \
+  --out outputs/pipeline-demo
+```
+
+It executes the real path — profile → preprocess → **register** → segment →
+score → geometry → characterize — and writes a self-contained trace you open in
+a browser:
+
+- `outputs/pipeline-demo/pipeline-demo.html` — the readable page: every step's
+  values, parameters, and image artifacts in order.
+- `outputs/pipeline-demo/trace.json` — the machine-readable trace behind it.
+- `outputs/pipeline-demo/trace_assets/` — the per-step images (e.g. the
+  `register` step's warped-RGB-vs-thermal edge overlay with the homography/ECC
+  metrics).
+
+`--out` is optional (defaults to `<config output.dir>/pipeline-demo`). Point
+`--input` at any thermal frame under `input/task_images/`.
 
 ## Command Map
 
@@ -76,18 +111,20 @@ Use the README as the index and the user guide as the operator document.
   evaluation plan. See
   [Bakeoff workflow](docs/user-guide.md#10-bakeoff-workflow-bakeoff).
 - Single-image pipeline debugging: use `pipeline-demo` to see the executed
-  profile → preprocess → segment → score path, with per-step values and image
-  artifacts. Example:
-  `uv run thermal-anomaly pipeline-demo --input input/task_images/92/thermal/tt/20260618_182627_567.png`
-  → `outputs/pipeline-demo/trace.json`,
-  `outputs/pipeline-demo/pipeline-demo.html`,
-  `outputs/pipeline-demo/trace_assets/`.
+  profile → preprocess → register → segment → score → geometry → characterize
+  path, with per-step values and image artifacts. See
+  [Inspect one frame](#inspect-one-frame-pipeline-demo) above for the command and
+  outputs.
 - Debugging and config authoring: see
   [Common scenarios](docs/user-guide.md#12-common-scenarios) for single-process
   runs, saving effective config, and controlling debug PNG output.
 
 ## Status
 
-Full pipeline implemented (Phase 1 complete): load → profile → preprocess →
-segment → score → characterize → report. Outputs: per-frame overlay PNGs,
-`detections.json`, `detections.csv`, `run.json` manifest, and `report.html`.
+**Not working end-to-end.** The classical pipeline (load → profile → preprocess →
+segment → score → characterize → report) runs and emits artifacts, but its
+**segmentation does not isolate panels** on the real corpus, so detections are
+dominated by false positives. Active work = the ADR-0009 SAM-on-RGB redesign, tracked
+in `roadmap.md` and `activeContext.md`; validate on 5 frames via `pipeline-demo`
+before any full run. Everything outside the core `run` path (research-platform
+commands) is legacy pending cleanup.

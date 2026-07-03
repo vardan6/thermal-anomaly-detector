@@ -38,9 +38,11 @@ This is a **real-world, positive-scarce** dataset, not a balanced benchmark.
    assumption ("a nominal set, flag the rest") matches the data exactly.
 2. **Precision/recall cannot be the primary metric** — recall is undefined with
    ~zero positives. Evaluation must pivot (§3).
-3. **The research platform is a co-equal deliverable with the detector.** Work
-   quality = detection architecture **and** how conveniently the pipeline lets a
-   researcher swap, combine, and compare methods (§4).
+3. ~~**The research platform is a co-equal deliverable with the detector.**~~
+   **De-scoped by ADR-0009.** The research platform (variant/registry/`compare`/
+   `inject`/`bakeoff`) was framed co-equal, but the detector never worked. Priority is
+   now the working detector (SAM-on-RGB); the platform is parked legacy. The FP-rate
+   metric (§3) still stands as the quality measure.
 
 ---
 

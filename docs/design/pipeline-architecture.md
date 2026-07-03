@@ -9,11 +9,17 @@
 ## 1. Pipeline stages (fixed order, all-on)
 
 ```
-load → profile → preprocess → segment → score → characterize → report
+load → profile → preprocess → register → segment → score → characterize → report
 ```
+
+`register` (RGB↔thermal homography) is the segment-source enabler added by
+**ADR-0009**; it precedes the panel-mask transfer in `segment`.
 
 Each stage is advisory-and-continuing (ADR-0002): it warns/configures and never
 halts; a single undecodable frame is logged-and-skipped, never the batch.
+**Exception (ADR-0009):** a frame where panel segmentation finds nothing is a
+**loud skip/flag**, not a silent full-frame pass — silent full-framing is what
+produced the false-positive flood the redesign fixes.
 
 ### load `[NOW]`
 - Recursive PNG autodiscovery from an images dir; paired RGB picked up when present.
@@ -40,24 +46,77 @@ halts; a single undecodable frame is logged-and-skipped, never the batch.
   config/code changes auto-invalidate. Cache entries are written atomically so
   multiple workers hitting the same source bytes cannot leave a partial `.npz`.
 
-### segment `[NOW]`
-- `PanelSegmenter` interface. Two classical backends built now: **geometric**
-  (edges/lines/contours) + **intensity/texture-band**. SAM deferred `[FUTURE-DATA]`.
+### register `[NOW]` (ADR-0009)
+- Estimate a **homography `H` mapping RGB↔thermal** so an RGB-space panel mask can
+  be projected into thermal pixel space. The two sensors share a fixed rig (RGB
+  1920×1080, thermal 640×512, different FOV), so `H` is estimated once from a few
+  pairs via **cross-modal (edge / mutual-information) matching** and reused;
+  per-frame refinement only if `H` proves unstable.
+- A **naive resize/paste of the RGB mask onto the thermal is rejected** — the FOVs
+  and resolutions differ. `H` is the bridge.
+- **Riskiest new component** — validate homography stability first (Q2 gate,
+  ADR-0009): panel-frame corner reprojection error within a few thermal px and
+  near-constant `H` across frames. If unstable → the ADR-0009 Q2 failure branch
+  (per-row `H` / manual corner clicks / larger inset), not silent thermal fallback.
+- **Q2 gate artifact (per frame, machine-readable — the go/no-go input, not overlays):**
+  ```json
+  {"frame_id": "...", "method": "correspondences", "H": [[...]],
+   "mean_reproj_error_px": 1.7, "max_reproj_error_px": 3.9,
+   "reproj_error_by_depth_band": {"near": 1.1, "far": 3.9},
+   "edge_overlap": 0.42, "converged": true}
+  ```
+  Pass criteria live in ADR-0009: error **stratified by depth band** (one global `H`
+  must hold across all rows present), and `max_reproj_error_px < inset_margin_px` since
+  transfer warps only the inset interior. Compare `H` across frames by projecting the
+  *same* RGB panel corners through each candidate and measuring thermal-pixel spread —
+  never by comparing raw matrix coefficients.
+- **`run` vs `register` contract (current):** `register` is presently a **`pipeline-demo`
+  gate artifact only** — production `run` does not yet emit a register record (no `H`, no
+  reprojection warnings in the manifest). It becomes a mandatory `run` stage **only when
+  the SAM backend consumes `H`**; until then `run` follows the pre-register order. This is
+  the one intentional deviation from "pipeline-demo mirrors run" (see pipeline-demo below).
+
+### segment `[NOW]` (primary path = SAM-on-RGB, ADR-0009)
+- **Primary backend: SAM on the RGB image.** SAM (SAM 3 concept/exemplar prompt
+  preferred for per-module masks; SAM 2.1 box-prompted permissive-license fallback)
+  segments panels in RGB, where the cell grid is crisp; the classical backends are
+  demoted to an optional **no-GPU fallback**. SAM is trained on natural RGB and
+  degrades on thermal, so RGB is the correct segmentation source. Variant/prompt
+  tradeoffs + citations: `docs/research/sam-rgb-segmentation.md`.
+- Flow: **SAM per-module masks (RGB) → strip frame/mullion to the panel interior →
+  warp interior into thermal via `H` (register) → gate scoring on the thermal-space
+  interior.** The frame-strip reuses the `inset_polygon` / `rasterize_polygon`
+  primitives retained from ADR-0008. A `"solar cell"` SAM prompt can yield interiors
+  directly.
+- **Isolating the panel inner area is the primary task; off-panel anomalies are a
+  secondary task** (requirements §Problem).
 - Must mask inter-module gaps/framing as non-panel.
-- **Detection never requires segmentation**: low confidence → full-frame
-  **degraded mode** (sliding-window `local_context`), reported via a flag.
-- **Per-module polygon geometry (planned, ADR-0008).** Panels are ground-oblique
-  → **trapezoid/quadrilateral**, not axis-aligned. After mask fusion, fit a
-  4-corner quad per component (`minAreaRect`/`approxPolyDP`; ref = min-perimeter
-  enclosing quad), accept only `IoU(mask, quad) ≥ 0.9`, and gate scoring on a
-  **rasterized polygon mask** instead of bbox. `Module` carries the polygon (bbox
-  becomes a derived field). **Border excluded** by insetting the quad a config
-  margin; the full-minus-inset band is reserved for a future **edge-anomaly** type.
-  **Border-clipped (partial) panels are skipped** — overlapping capture means each
-  panel is whole in some frame, so cross-frame recovery is §8's job, not partial
-  reconstruction. Classical-first; SAM (zero-shot, box-prompted) is the label-free
-  fallback. Optional perspective rectification (`warpPerspective`) sets up a future
-  true cell grid. Rationale + libraries: `docs/research/panel-segmentation-geometry.md`.
+- **Degraded mode is a loud skip/flag, not a silent full-frame pass** (ADR-0009
+  amends ADR-0002): a frame with no panels found is flagged, not full-framed. Because
+  SAM emits per-instance masks (not a fused mask with a `confidence` scalar), the
+  degrade trigger is redefined to **"zero accepted instances"** rather than a confidence
+  threshold. Old full-frame fallback survives only under an explicit
+  `classical_fallback_allowed` (no-GPU/debug) flag.
+- **SAM is a single primary backend, not an OR-fused entry.** OR-fusing a failed
+  classical mask with SAM re-admits grass/background. Config surface (schema-validated
+  before the backend slice): `segment.backend = "sam_rgb"` and a `segment.sam` block —
+  `model` (`checkpoints/*.pt`, so runs switch base/large/SAM 3 without code edits),
+  `device`, `prompt_mode`, `text_prompts`, `confidence_threshold`,
+  `min/max_mask_area_frac`, and a failure policy. SAM 2.1 takes points/boxes
+  (image-exemplar); only SAM 3 takes the text concept.
+- **Prompt A/B uses one normalized output contract:** input = RGB + optional prompt
+  spec; output = list of per-module masks (RGB px) + scores; post-filter = area /
+  quad-plausibility / sky-grass-post exclusion; transfer only after the Q2 gate passes.
+  For SAM 2.1, plan how one exemplar box becomes *all* modules (repeated prompting,
+  box/grid proposals, or automatic mask generation + panel-shaped filtering). Rank the
+  A/B on the Q1 gate artifact (ADR-0009), not on raw per-prompt mask counts.
+- **Fallback backends (classical, no-GPU):** the two classical backends
+  (**geometric** edges/lines/contours + **intensity/texture-band**) and the ADR-0008
+  quad fit remain available but are no longer the primary path. Panels are
+  ground-oblique → **trapezoid/quadrilateral**; the ADR-0008 quad fit + `IoU ≥ 0.9`
+  accept + inset-face gating + skip-border-clipped rules still describe the
+  fallback's per-module geometry. Rationale + libraries:
+  `docs/research/panel-segmentation-geometry.md`.
 
 ### score `[NOW]`
 - `Scorer` interface (mirrors `PanelSegmenter`). **Default ensemble** = robust
@@ -110,7 +169,10 @@ halts; a single undecodable frame is logged-and-skipped, never the batch.
 - **Must execute the same stage entry points as `run`** (`profile_frame →
   preprocess_frame → segment_frame → score_frame → characterize_frame`). The
   mode is a thin wrapper around the real pipeline path, not a second demo-only
-  implementation.
+  implementation. **One deliberate, temporary exception:** demo emits the `register`
+  step (Q2 gate observability) while `run` does not yet — because SAM does not consume
+  `H` in production yet (see register above). When the SAM backend lands, `register`
+  becomes a `run` stage too and this exception closes.
 - **Must honor the same resolved method/variant choices as `run`** for any
   stage where `run` exposes selectable algorithms/options (today that is the
   scoring method / fused-channel surface; future selectable stages inherit the
@@ -132,7 +194,14 @@ halts; a single undecodable frame is logged-and-skipped, never the batch.
   the stage implementation. If Stage 2-4 change, their trace emission changes
   in the same module; do not maintain a second CLI-side list of sub-steps.
 
-## 2. Research-platform / variant model `[NOW]` (co-equal deliverable)
+## 2. Research-platform / variant model `[PARKED]` (de-scoped by ADR-0009)
+
+> **De-scoped.** This was framed as a co-equal deliverable, but the core task was
+> never solved. Under ADR-0009 the variant/registry/`compare`/`inject`/`bakeoff`
+> surface is **parked legacy** and a cleanup candidate — not part of the working
+> target. The description below is retained for history; do not build on it before
+> the SAM detection path works end-to-end.
+
 
 - **Registry + named variants** = `preprocess × segmenter × scorer`. Each method
   self-registers. This *is* the user's "column board" model: column = step,
@@ -166,9 +235,14 @@ anomaly injection** (round 2 harness; must model the faint/diffuse low-ΔT regim
 - Runtime controls live in the same config tree; today that includes
   `runtime.process_count` for local per-frame worker-process parallelism.
 
-## 5. Web-readiness contracts `[NOW]` (FastAPI app = `[FUTURE-IDEA]`, ADR-0006)
+## 5. Web-readiness contracts `[PARKED]` (de-scoped by ADR-0009, ADR-0006)
 
-Built now because each also serves the CLI; the app is *not* built now.
+> **De-scoped.** Only the contracts that serve the CLI outputs stay in force —
+> **stable IDs** and the **`run.json` / per-detection records**. The rest
+> (capabilities manifest / `--describe`, `ProgressReporter`, the column-board framing)
+> is **parked legacy** pending the core task working. Table retained for history.
+
+Originally built because each also serves the CLI; the app is *not* built now.
 
 | Contract | Purpose |
 |---|---|
@@ -214,6 +288,58 @@ Current contract shape:
   (PatchCore/PaDiM), `tifffile` (16-bit TIFF), `flirpy` (vendor radiometric),
   `polars` (scorecard tabular) — adopt when those layers land.
 
+### GPU / SAM stack `[NOW]` (ADR-0009)
+- **SAM segmentation runs on a CUDA GPU** (`torch` + a SAM implementation +
+  checkpoint). Target device = RTX 3070, 8 GB (per-model fit in the hardware table
+  below). CPU inference works but is slow; GPU is the intended path.
+- **WSL2 rule: never install a Linux GPU driver.** The Windows NVIDIA driver is
+  projected in via `/usr/lib/wsl/lib/libcuda.so`. GPU access is a function of
+  (1) the Windows driver version and (2) a `torch` build whose CUDA major matches
+  it. **Vulkan is not the route** — PyTorch/SAM target CUDA.
+- Keep `torch`'s CUDA build aligned with the driver's reported `CUDA Version`
+  (`nvidia-smi`): either update the Windows driver to match a newer `torch` (cuXXX)
+  build, or install the `torch` cuXXX build matching the current driver. A mismatch
+  surfaces as `torch.cuda.is_available() == False` with a "driver too old" warning.
+- SAM checkpoints/licenses: SAM 3 ships under Meta's custom SAM license (broad
+  research + commercial use, some restrictions), and its `sam3.pt` checkpoint is
+  **gated on Hugging Face** (`facebook/sam3`, request access) — it does *not*
+  auto-download. SAM 2.1 is permissive (Apache-2.0) and auto-downloads. Verify
+  before any productionisation.
+
+#### Hardware requirements (SAM 2.1 vs SAM 3)
+
+Sizes/params are from Ultralytics; VRAM figures are single-image fp16 inference
+estimates (Ultralytics publishes a figure only for SAM 3). Choose the model per
+the target device — a heavier model does not fit every deployment.
+
+> † SAM 3 param count differs by source/counting scope: Ultralytics' benchmark table
+> lists 473.6M, Meta's official repo describes the detector/tracker as 848M. Treat the
+> **checkpoint size (3.45 GB) and measured local VRAM** as the operational facts, not
+> the param count.
+
+| | SAM 2.1 (fallback) | SAM 3 (preferred) |
+|---|---|---|
+| Params | 38.9M (t) · 80.8M (base) · 224.4M (large) | 473.6M (Ultralytics) / 848M (Meta) † |
+| Checkpoint | 78 MB (t) · 162 MB (base) · ~900 MB (large) | 3.45 GB |
+| Est. inference VRAM | ~1–2 GB (base) · ~3–5 GB (large) | ~8–12 GB (Ultralytics) |
+| Prompts | points / boxes / masks **only** — no text | **text/concept** + image exemplar + points/boxes |
+| Checkpoint access | auto-downloads | manual, HF-gated |
+
+- **Prompt-interface consequence:** SAM 2.1 cannot take the `"solar panel"` text
+  concept the segmenter A/B assumes (see `docs/research/sam-rgb-segmentation.md`);
+  on SAM 2.1 the panel is prompted by **image-exemplar** (box/click) instead.
+- **Desktop target (RTX 3070, 8 GB):** verified environment = `torch 2.12.1+cu130`,
+  `ultralytics 8.4.85`, CUDA available on the RTX 3070. SAM 2.1 (base/large) runs
+  comfortably; SAM 3 is tight-but-viable at fp16 for single-image inference.
+  These pins are the `gpu` optional-dependency group in `pyproject.toml`; install
+  with the PyTorch CUDA-13.0 index, otherwise pip cannot fetch the `+cu130` wheels:
+  `pip install -e '.[gpu]' --extra-index-url https://download.pytorch.org/whl/cu130`.
+- **Jetson / edge (unified memory — usable RAM is board RAM minus OS):** Orin Nano
+  or any 8 GB board → SAM 2.1 only (SAM 3 likely OOM). Orin NX 16 GB / AGX Orin →
+  SAM 3 workable. Jetson needs a JetPack-specific aarch64 `torch` wheel (not the
+  PyPI cuXXX build) and benefits materially from a **TensorRT export**; 4 GB boards
+  are out for either model at these resolutions.
+
 ## 7. Module layout `[NOW]`
 
 ```
@@ -235,7 +361,11 @@ a track to one representative finding; **down-weights severity, never gates**.
 Flagged the **riskiest alignment component** (ground-oblique, low-contrast,
 moving camera) — validate before relying on it.
 
-## 9. Research-platform UI & preset model `[FUTURE-IDEA]` (decided 2026-06-24 grill)
+## 9. Research-platform UI & preset model `[PARKED]` (de-scoped by ADR-0009)
+
+> **De-scoped by ADR-0009** along with §2/§5. The "column board" UI/preset model is
+> parked legacy until the core SAM detection path works. Retained for history.
+
 
 Vision and prioritised next steps live in `docs/future-plans.md`; the durable
 decisions are here. The "column board" of §2 is the UI surface: column = step,

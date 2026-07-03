@@ -1,7 +1,15 @@
 # User Guide — Thermal Anomaly Detector
 
+> **⚠️ Mid-redesign (ADR-0009).** This guide documents the current classical CLI,
+> whose **segmentation does not solve the task** on the real corpus (see the README
+> banner). The panel-finding path is being replaced by **SAM-on-RGB + RGB↔thermal
+> homography**; the research-platform commands (`compare`, `inject`, `bakeoff`,
+> `patchcore-build`, `anomalib-*`, `--describe`) are **legacy/parked** and slated for
+> cleanup. Treat everything below as the legacy operator reference until the redesign
+> lands. Current plan: `roadmap.md`, `activeContext.md`, ADR-0009.
+
 Detect hot, on-cell thermal anomalies in solar panel imagery from a directory
-of 8-bit thermal PNGs, with optional paired RGB. The tool produces detection
+of 8-bit thermal PNGs, with paired RGB. The tool produces detection
 overlays, a per-detection CSV/JSON, and a self-contained HTML report.
 
 ---

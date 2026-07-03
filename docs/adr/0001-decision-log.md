@@ -6,15 +6,22 @@
 > `docs/requirements/`, architecture in `docs/design/pipeline-architecture.md`,
 > method rationale in `docs/research/*`. This batch accepted in the 2026-06-23 grill-me.
 
+> **Reconciliation with ADR-0009 (2026-07-02 redesign).** The classical-first
+> segmentation flow never solved the core task. ADR-0009 makes **SAM-on-RGB +
+> RGB↔thermal homography** the primary path and refocuses the project on the core
+> detection task, parking the research-platform scope. The rows below are annotated
+> where ADR-0009 amends or de-scopes them; the amendment notes at the end of each
+> affected section are the current truth.
+
 | # | Decision | Status |
 |---|---|---|
-| 0001 | Novelty detection with relative scoring, not classification | Accepted |
-| 0002 | Advisory pipeline that never halts | Accepted |
-| 0003 | Hot-only, local-relative detection with mandatory panel-gating | Accepted |
-| 0004 | Classical ensemble default; thin off-by-default PatchCore | Accepted |
+| 0001 | Novelty detection with relative scoring, not classification | Accepted (still current) |
+| 0002 | Advisory pipeline that never halts | Accepted; **degraded-mode amended by ADR-0009** (loud skip, not silent full-frame) |
+| 0003 | Hot-only, local-relative detection with mandatory panel-gating | Accepted (still current; scorers unchanged) |
+| 0004 | Classical ensemble default; thin off-by-default PatchCore | Accepted for the scorer ensemble; **PatchCore de-scoped by ADR-0009** (cleanup candidate) |
 | 0005 | Config is JSON + JSON Schema (YAML also accepted) | Accepted (supersedes `config.yaml`) |
-| 0006 | Emit web-readiness contracts now; FastAPI app deferred | Accepted |
-| 0007 | Packaging: uv primary, opencv-headless, cross-OS CI | Accepted |
+| 0006 | Emit web-readiness contracts now; FastAPI app deferred | **De-scoped by ADR-0009** — research-platform/web-readiness scope parked until the core task works |
+| 0007 | Packaging: uv primary, opencv-headless, cross-OS CI | Accepted; **amended by ADR-0009** — CUDA `torch` + SAM now required (design §6) |
 
 ---
 
@@ -58,6 +65,13 @@ warnings. Full preprocessing always runs (no auto-tuning/skipping) — quality o
 speed unless a serious performance overhead is identified.
 
 **Rejected.** Profiler that auto-tunes / skips steps or halts on quality.
+
+**Amended by ADR-0009.** The "segmentation low-confidence → silent full-frame
+degraded mode" clause is **withdrawn**: it was the mechanism that produced the
+false-positive flood (whole frame incl. hot grass scored as panel). A frame where
+segmentation finds no panels is now a **loud skip/flag**, not a silent full-frame
+pass. The advisory-never-halt rule still holds for the *batch* (bad frame is skipped,
+not the run).
 
 ---
 
@@ -107,6 +121,12 @@ enabled. Saliency / region-growing = `[FUTURE-DATA]` adapters; autoencoder = `[F
 **Rejected.** PatchCore as headline detector — domain gap on grayscale,
 unvalidatable. Documented stub only — loses the runnable modern story.
 
+**Amended by ADR-0009.** The **classical scorer ensemble stays** (z-score + white
+top-hat + Otsu) — the scorers were never the failure; the mask they received was.
+The **thin PatchCore backend + the `anomalib` export/train/predict path are
+de-scoped** as unused research surface and are cleanup candidates once the SAM path
+is validated.
+
 ---
 
 ## ADR-0005 — Config is JSON + JSON Schema (YAML also accepted)
@@ -146,6 +166,13 @@ seeding the app. The app can later be added without re-architecting.
 **Rejected.** Building the FastAPI UI now — premature. No contracts (retrofit later)
 — would force a re-architecture.
 
+**De-scoped by ADR-0009.** The core task (isolate the panel interior, detect
+on-panel anomalies) was never solved, so the web-readiness/research-platform scope is
+**parked**: capabilities manifest (`--describe`), the variant/registry model, and the
+`compare`/`inject`/`bakeoff` surface are legacy and are cleanup candidates. Stable
+IDs + the `run.json`/detection records stay (they serve the CLI outputs). Revisit
+web-readiness only after the SAM detection path works end-to-end.
+
 ---
 
 ## ADR-0007 — Packaging: uv primary, opencv-headless, cross-OS CI
@@ -167,3 +194,10 @@ everywhere, explicit UTF-8, no shelling to OS tools, CRLF/LF tolerant.
 
 **Rejected / deferred.** **Docker** — `[FUTURE-IDEA]`, primarily for deploying the
 future web app. Conda — unnecessary; wheels exist.
+
+**Amended by ADR-0009.** The "classical CV stack only, no heavy deps" framing no
+longer holds: **CUDA `torch` + a SAM implementation/checkpoint are now required**
+(the primary segmentation path). WSL2 GPU rule + torch/driver alignment live in
+design §6. `opencv-headless`, `uv`, and the cross-OS discipline still stand, but the
+GPU path means the "identical clone-and-run on all three OSes" guarantee now assumes
+a CUDA GPU for the primary path (classical fallback remains CPU-only).
