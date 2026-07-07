@@ -25,6 +25,17 @@
   register one explainer (it then appears only when that step executes).
   `tests/test_trace_explain.py` fails if an executed step has no explainer or a
   registered key is unreachable — keep that green when adding/renaming steps.
+- **Loud skip, not full-frame (ADR-0009).** The primary `sam_rgb` path is a
+  single backend (no OR-fusion); its degrade trigger is **zero accepted
+  instances**, not a confidence scalar. A frame with no accepted panels (missing
+  RGB, non-converged `H`, SAM failure, all masks rejected) must skip/flag with no
+  scoring candidates — never score full-frame. The old full-frame fallback is
+  reachable *only* under an explicit `segment.classical_fallback_allowed`. Do not
+  wire SAM output into the fused-mask/`min_confidence` shape.
+- **Registration acceptance is geometric, not visual.** `ecc_edges` convergence and
+  overlays are review aids only. For SAM mask transfer, trust Q2 gate JSON:
+  bounded timing, panel-face correspondences, residual magnitude plus direction by
+  depth band, and `max_reproj_error_px < face_inset_px`.
 
 ## Corpus Gotchas
 

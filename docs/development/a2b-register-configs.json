@@ -1,0 +1,92 @@
+{
+  "thermal/20260618_182612_756": {
+    "bounded_offset": {
+      "evidence": "RGB and thermal filenames share the same timestamp stem; hardware/capture metadata bound still needs HITL confirmation.",
+      "motion_px_at_bound": null,
+      "offset_bound_ms": null,
+      "status": "filename_stems_match_only__hardware_bound_missing"
+    },
+    "register": {
+      "correspondences": [],
+      "method": "correspondences"
+    },
+    "rgb_path": "input/task_images/92/rgb/20260618_182612_756.jpg",
+    "thermal_path": "input/task_images/92/thermal/20260618_182612_756.png",
+    "warnings": [
+      "thermal/20260618_182612_756: fewer than 4 completed correspondences (0 found)",
+      "thermal/20260618_182612_756: bounded_offset.offset_bound_ms is null or missing"
+    ]
+  },
+  "thermal/20260618_182630_568": {
+    "bounded_offset": {
+      "evidence": "RGB and thermal filenames share the same timestamp stem; hardware/capture metadata bound still needs HITL confirmation.",
+      "motion_px_at_bound": null,
+      "offset_bound_ms": null,
+      "status": "filename_stems_match_only__hardware_bound_missing"
+    },
+    "register": {
+      "correspondences": [],
+      "method": "correspondences"
+    },
+    "rgb_path": "input/task_images/92/rgb/20260618_182630_568.jpg",
+    "thermal_path": "input/task_images/92/thermal/20260618_182630_568.png",
+    "warnings": [
+      "thermal/20260618_182630_568: fewer than 4 completed correspondences (0 found)",
+      "thermal/20260618_182630_568: bounded_offset.offset_bound_ms is null or missing"
+    ]
+  },
+  "thermal/20260618_182648_380": {
+    "bounded_offset": {
+      "evidence": "RGB and thermal filenames share the same timestamp stem; hardware/capture metadata bound still needs HITL confirmation.",
+      "motion_px_at_bound": null,
+      "offset_bound_ms": null,
+      "status": "filename_stems_match_only__hardware_bound_missing"
+    },
+    "register": {
+      "correspondences": [],
+      "method": "correspondences"
+    },
+    "rgb_path": "input/task_images/92/rgb/20260618_182648_380.jpg",
+    "thermal_path": "input/task_images/92/thermal/20260618_182648_380.png",
+    "warnings": [
+      "thermal/20260618_182648_380: fewer than 4 completed correspondences (0 found)",
+      "thermal/20260618_182648_380: bounded_offset.offset_bound_ms is null or missing"
+    ]
+  },
+  "thermal/20260618_182706_190": {
+    "bounded_offset": {
+      "evidence": "RGB and thermal filenames share the same timestamp stem; hardware/capture metadata bound still needs HITL confirmation.",
+      "motion_px_at_bound": null,
+      "offset_bound_ms": null,
+      "status": "filename_stems_match_only__hardware_bound_missing"
+    },
+    "register": {
+      "correspondences": [],
+      "method": "correspondences"
+    },
+    "rgb_path": "input/task_images/92/rgb/20260618_182706_190.jpg",
+    "thermal_path": "input/task_images/92/thermal/20260618_182706_190.png",
+    "warnings": [
+      "thermal/20260618_182706_190: fewer than 4 completed correspondences (0 found)",
+      "thermal/20260618_182706_190: bounded_offset.offset_bound_ms is null or missing"
+    ]
+  },
+  "thermal/20260618_182724_000": {
+    "bounded_offset": {
+      "evidence": "RGB and thermal filenames share the same timestamp stem; hardware/capture metadata bound still needs HITL confirmation.",
+      "motion_px_at_bound": null,
+      "offset_bound_ms": null,
+      "status": "filename_stems_match_only__hardware_bound_missing"
+    },
+    "register": {
+      "correspondences": [],
+      "method": "correspondences"
+    },
+    "rgb_path": "input/task_images/92/rgb/20260618_182724_000.jpg",
+    "thermal_path": "input/task_images/92/thermal/20260618_182724_000.png",
+    "warnings": [
+      "thermal/20260618_182724_000: fewer than 4 completed correspondences (0 found)",
+      "thermal/20260618_182724_000: bounded_offset.offset_bound_ms is null or missing"
+    ]
+  }
+}

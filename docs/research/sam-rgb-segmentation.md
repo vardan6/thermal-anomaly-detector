@@ -3,7 +3,8 @@
 > Method rationale for the ADR-0009 redesign. Decision lives in
 > `docs/adr/0002-decision-log.md` (ADR-0009); architecture in
 > `docs/design/pipeline-architecture.md` §1 (`register`/`segment`) + §6 (GPU/SAM);
-> behavior in `docs/requirements/thermal-anomaly-detector.md` §Problem/§4. Supersedes
+> Q2 registration decision in ADR-0010; behavior in
+> `docs/requirements/thermal-anomaly-detector.md` §Problem/§4. Supersedes
 > the classical approach in `panel-segmentation-geometry.md` (kept as no-GPU fallback).
 
 ## Why the classical path failed (motivation)
@@ -45,6 +46,44 @@ degraded mode, ~22 false positives/frame. Segmentation is the binding constraint
 
 **Naming note:** there is no "Segment Anything Tree"; the relevant family is
 SAM / SAM 2 / SAM 3 (the only SAM+"tree" work is forestry canopy segmentation).
+
+## Is SAM 3 "good enough"? — measured, not assumed
+
+SAM 3 is the right **default** (promptable, zero-training, per-instance masks, and Meta
+demos a `"solar panels"` text prompt returning precise masks on aerial imagery). But
+"good enough for our frames" is an **empirical Q1 question, not a safe assumption**, for
+three documented reasons:
+
+- **Raw SAM-family precision on PV/remote-sensing is uneven.** Raw SAM on building roofs
+  scored **IoU 40.4% vs U-Net 73.6%**; SAM is "susceptible to noise, fragmented objects,
+  and resolution variation, with limited semantic context." Individual PV-module
+  *delineation* by Mask R-CNN on UAV imagery is only **~70–73% F1**. Precise per-module
+  boundaries are not guaranteed out of the box.
+- **Domain gap.** The published SAM PV successes are **nadir GIS aerial**; our corpus is
+  **ground-oblique, evening, non-radiometric**. The `"solar panel"` text prior skews
+  nadir/product shots, so it may underperform on keystoned oblique modules.
+- **The winning pattern is SAM + adaptation, not raw SAM.** PVSAM (SAM + geometric/edge
+  prompts) reaches **F1/IoU > 90%**, well above raw SAM. Dedicated supervised nets
+  (PV Segmenter, Mask2Former, YOLOv11-seg) are competitive-to-better and real-time.
+
+**Consequence for the plan:** keep SAM 3 primary, but treat the Q1 gate as a *measured
+bake-off on the 5 oblique validation frames*, with a ranked fallback ladder if boundaries
+fail the gate:
+
+1. **Image-exemplar prompt** (box/click one panel) instead of / alongside text — usually
+   beats the text prior on oblique domain-specific panels. *(Cheapest; try first.)*
+2. **Geometry-conditioned prompting** — YOLO/detector boxes or PVSAM-style geometric &
+   edge prompts feeding SAM, to pin panel scale/shape.
+3. **Fine-tune a small supervised segmenter** (YOLOv11-seg or Mask2Former) on a handful
+   of labeled frames — highest ceiling, needs labels + training.
+
+**Inner-area caveat (applies to every option above).** No segmenter returns the
+frame-stripped **cell interior** directly — SAM masks the *module object* (frame +
+mullions + cells). The inner area is a **separate deterministic step**: either the
+retained `inset_polygon`/`rasterize_polygon` inset, or a `"solar cell"` prompt. And
+"inner area **on the thermal image**" is not segmentation-only: it couples this Q1
+segmentation gate with the Q2 registration transform (`rgb-thermal-registration.md`).
+There is no RGB-segmentation shortcut that lands trusted interiors on thermal by itself.
 
 ## Prompt strategy (granularity control)
 
@@ -98,8 +137,14 @@ both HITL gates pass. Evaluation metric unchanged: FP-rate/frame on normal data
 - [Meta SAM 2 repo](https://github.com/facebookresearch/sam2) — SAM 2.1 checkpoint release + interactive image-prediction API.
 
 **Secondary / domain (context; superseded by the primary docs above for capability claims):**
-- [PVSAM — geometric prompts for PV detection](https://www.sciencedirect.com/science/article/abs/pii/S0306261925018677)
+- [PVSAM — geometric prompts for PV detection](https://www.sciencedirect.com/science/article/abs/pii/S0306261925018677) — SAM + geometric/edge prompts, **F1/IoU > 90%** on PV (raw SAM alone is well below this).
 - [SAM 2/2.1 prompt-based solar segmentation across conditions](https://arxiv.org/html/2408.06970)
 - [SAM-PIE — PV module enhancement; notes raw-SAM limits on PV](https://www.semanticscholar.org/paper/SAM-PIE:-SAM-Enabled-Photovoltaic-Module-Image-for-Bello-Owolawi/a3db9807efae4a5cd41f1f2ec528510b9c0b4902)
 - [SAM 3 — concept prompts ("solar panels")](https://blog.roboflow.com/what-is-sam3/) · [SAM 3 repo/license](https://github.com/facebookresearch/sam3)
 - [MobileSAM — lightweight/CPU](https://sh-tsang.medium.com/brief-review-faster-segment-anything-towards-lightweight-sam-for-mobile-applications-c226bd0a3a25) · [SAM 2 speed](https://docs.ultralytics.com/models/sam-2)
+
+**Sufficiency / alternatives evidence (why Q1 must be measured, and the fallback ladder):**
+- [SAM vs U-Net on building roofs — SAM IoU 40.4% vs U-Net 73.6%](https://ieeexplore.ieee.org/document/10932868) — raw SAM under-segments in remote sensing; noise/resolution/context sensitivity.
+- [Generalized DL model for PV module segmentation (Mask R-CNN, UAV ~70–73% F1)](https://www.sciencedirect.com/science/article/abs/pii/S0038092X24002330)
+- [PV Segmenter — frequency-guided edge-aware supervised net for distributed PV](https://www.sciencedirect.com/science/article/abs/pii/S0306261925008670)
+- [YOLOv11 + SAM hybrid instance segmentation pipeline](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12189375/) — detector-prompted SAM; YOLO-seg competitive-to-better than Mask R-CNN, real-time.

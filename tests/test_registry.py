@@ -54,6 +54,11 @@ def test_params_carry_defaults_and_skip_method_key():
     assert by_path["zscore.z_thresh"]["default"] == load_config()["score"]["zscore"]["z_thresh"]
     assert by_path["zscore.z_thresh"]["type"] == "number"
 
+    segment = next(s for s in describe_capabilities()["steps"] if s["name"] == "segment")
+    segment_paths = {p["path"] for p in segment["params"]}
+    assert "backend" not in segment_paths
+    assert "classical_fallback_allowed" in segment_paths
+
 
 def test_methods_have_implemented_field():
     steps = {s["name"]: s for s in describe_capabilities()["steps"]}
@@ -70,6 +75,19 @@ def test_schema_methods_are_implemented():
         by_name = {m["name"]: m for m in steps[step_name]["methods"]}
         for name in enum:
             assert by_name[name]["implemented"] is True, f"{step_name}.{name} should be implemented"
+
+
+def test_segment_backend_is_single_primary_surface():
+    steps = {s["name"]: s for s in describe_capabilities()["steps"]}
+    by_name = {m["name"]: m for m in steps["segment"]["methods"]}
+
+    assert "sam_rgb" in method_choices("segment")
+    assert "classical_thermal" in method_choices("segment")
+    assert by_name["sam_rgb"]["implemented"] is True
+    assert by_name["sam_rgb"]["enabled_by_default"] is False
+    assert by_name["classical_thermal"]["implemented"] is True
+    assert by_name["classical_thermal"]["enabled_by_default"] is True
+    assert "sam" not in by_name
 
 
 def test_research_stubs_are_not_implemented():

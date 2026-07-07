@@ -46,10 +46,16 @@ paired RGB is treated as a **required** segmentation input, not optional.
    the **panel face only with the frame/border excluded**. Panels **clipped by the
    image border are skipped** (overlapping capture means each panel is whole in some
    frame); recovering edge panels is a multi-frame concern, not mandatory. Panel
-   **edges** are a separate anomaly type for later, not a face hit. A frame where no
-   panels are found is a **loud skip/flag, not a silent full-frame pass**. The
-   classical geometric + intensity-band backends (with the ADR-0008 quad geometry)
-   remain as a **no-GPU fallback**. See ADR-0009/ADR-0008 +
+   **edges** are a separate anomaly type for later, not a face hit. If
+   segmentation returns **zero accepted panel/module instances** after backend
+   filtering and border/face exclusions, the frame is **flagged/skipped** and
+   produces no scoring candidates. Scoring must **never run full-frame by
+   default** when segmentation finds no acceptable panels. The only path that may
+   preserve the old degraded full-frame behavior is an explicit
+   `classical_fallback_allowed` / no-GPU debug fallback selection; it must not be
+   used silently by the primary path. The classical geometric + intensity-band
+   backends (with the ADR-0008 quad geometry) remain as that explicit fallback.
+   See ADR-0009/ADR-0008 +
    `docs/research/panel-segmentation-geometry.md`.
 5. **Score** candidates with the default **hot ensemble** (local robust z-score +
    white top-hat + per-region Otsu), **gated to panel area**, fused OR with
@@ -65,6 +71,10 @@ paired RGB is treated as a **required** segmentation input, not optional.
    pipeline stages/sub-steps as `run` and emit an isolated static HTML page plus
    per-substep artifacts that show what each stage/sub-step produced and the key
    values used, so one image can be inspected for debugging and understanding.
+   `run --input` accepts an images directory; `pipeline-demo --input` accepts one
+   thermal image. The demo must emit the RGB→thermal register gate artifact for
+   review; `run` must emit the same register contract only when the selected
+   segmentation backend consumes `H`.
    When `run` supports method/algorithm/option selection, `pipeline-demo` must
    support the same selectable surface for the executed path wherever the option
    is compatible with single-image inspection; only genuinely unsolved conflicts
@@ -91,6 +101,13 @@ paired RGB is treated as a **required** segmentation input, not optional.
   per-substep outputs and values for that image, while honoring the same
   method/algorithm/option selection behavior as `run` except for explicit
   unsolved conflicts.
+- Registration/Q2 artifacts are machine-readable per-frame records with RGB→thermal
+  `H`, timing-precondition status when available, convergence state, edge overlap,
+  correspondence/inlier counts, mean/max reprojection error, residual-vector
+  summaries, depth-band reprojection metrics, and inset-margin threshold comparison.
+  SAM/Q1 artifacts compare prompts through normalized
+  per-module mask metrics: mask count, area-fraction distribution, quad-plausibility
+  pass rate, and optional IoU to hand-marked panels.
 - On the user-marked frames, the marked hot patches/spots are surfaced as
   candidates; the bright warm figure and dark streaks are **not** flagged.
 - Primary quality metric = **low false-positives per frame** on normal data

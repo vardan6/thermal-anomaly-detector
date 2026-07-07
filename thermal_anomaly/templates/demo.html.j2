@@ -52,6 +52,11 @@
     .trace-grid { grid-template-columns: minmax(0, 1.2fr) minmax(280px, 0.8fr); margin-top: 20px; }
     .values { display: grid; gap: 8px; font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace; font-size: 0.86rem; line-height: 1.45; overflow-wrap: anywhere; }
     .artifacts { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+    .artifact-json { border: 1px solid var(--line-strong); border-radius: 10px; padding: 12px; background: #fff; }
+    .artifact-json dl { margin: 10px 0 0; display: grid; grid-template-columns: minmax(90px, 0.8fr) minmax(0, 1.2fr); gap: 6px 10px; font-size: 0.82rem; }
+    .artifact-json dt { color: var(--muted); font-weight: 700; }
+    .artifact-json dd { margin: 0; overflow-wrap: anywhere; }
+    .artifact-json pre { margin: 10px 0 0; max-height: 180px; overflow: auto; font-size: 0.74rem; line-height: 1.35; background: var(--card-quiet); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
     figure { margin: 0; }
     img { width: 100%; display: block; border-radius: 10px; border: 1px solid var(--line-strong); background: #fff; }
     figcaption { margin-top: 8px; color: var(--muted); font-size: 0.82rem; line-height: 1.35; }
@@ -189,11 +194,40 @@
           <div class="card">
             <h3>Artifacts</h3>
             <div class="artifacts" style="margin-top: 12px;">
-              {% for name, rel_path in entry["artifacts"].items() %}
+              {% for name, artifact in entry["artifacts"].items() %}
+              {% if artifact is mapping and artifact.artifact_type == "sam_rgb_masks" %}
+              <div class="artifact-json">
+                <h3>SAM RGB masks</h3>
+                {% if artifact.overlay_png %}
+                <figure style="margin-top: 10px;">
+                  <a href="{{ artifact.overlay_png }}"><img src="{{ artifact.overlay_png }}" alt="SAM RGB mask overlay"></a>
+                  <figcaption>mask overlay</figcaption>
+                </figure>
+                {% endif %}
+                <dl>
+                  <dt>backend</dt><dd>{{ artifact.backend or "unknown" }}</dd>
+                  <dt>prompt</dt><dd>{{ artifact.prompt or "unspecified" }}</dd>
+                  <dt>masks</dt><dd>{{ artifact.mask_count }}</dd>
+                  <dt>area frac</dt><dd>{{ artifact.area_fraction_distribution.min }} - {{ artifact.area_fraction_distribution.max }} (median {{ artifact.area_fraction_distribution.median }})</dd>
+                  <dt>quad pass</dt><dd>{{ artifact.percent_masks_passing_quad_plausibility }}%</dd>
+                  <dt>hand IoU</dt><dd>{{ artifact.iou_to_hand_marked_panels.median if artifact.iou_to_hand_marked_panels else "null" }}</dd>
+                </dl>
+                {% if artifact.notes %}
+                <figcaption>{{ artifact.notes | join("; ") }}</figcaption>
+                {% endif %}
+                <pre>{{ artifact | tojson(indent=2) }}</pre>
+              </div>
+              {% elif artifact is string %}
               <figure>
-                <a href="{{ rel_path }}"><img src="{{ rel_path }}" alt="{{ name }}"></a>
+                <a href="{{ artifact }}"><img src="{{ artifact }}" alt="{{ name }}"></a>
                 <figcaption>{{ name }}</figcaption>
               </figure>
+              {% else %}
+              <div class="artifact-json">
+                <h3>{{ name }}</h3>
+                <pre>{{ artifact | tojson(indent=2) }}</pre>
+              </div>
+              {% endif %}
               {% endfor %}
               {% if not entry["artifacts"] %}
               <p>No image artifact for this step.</p>

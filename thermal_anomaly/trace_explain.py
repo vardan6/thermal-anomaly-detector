@@ -24,6 +24,95 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+SAM_RGB_MASKS_ARTIFACT_TYPE = "sam_rgb_masks"
+SAM_RGB_MASKS_ARTIFACT_SCHEMA_VERSION = 1
+
+
+def _numeric_distribution(values: list[float]) -> dict[str, Any]:
+    """Small JSON-native distribution summary used by gate artifacts."""
+    if not values:
+        return {
+            "count": 0,
+            "values": [],
+            "min": None,
+            "p25": None,
+            "median": None,
+            "p75": None,
+            "max": None,
+            "mean": None,
+        }
+    ordered = sorted(float(v) for v in values)
+
+    def percentile(frac: float) -> float:
+        if len(ordered) == 1:
+            return ordered[0]
+        pos = (len(ordered) - 1) * frac
+        lower = int(pos)
+        upper = min(lower + 1, len(ordered) - 1)
+        weight = pos - lower
+        return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
+
+    return {
+        "count": len(ordered),
+        "values": ordered,
+        "min": ordered[0],
+        "p25": percentile(0.25),
+        "median": percentile(0.5),
+        "p75": percentile(0.75),
+        "max": ordered[-1],
+        "mean": sum(ordered) / len(ordered),
+    }
+
+
+def sam_rgb_masks_artifact(
+    *,
+    frame_id: str,
+    mask_area_fractions: list[float],
+    quad_plausible: list[bool],
+    backend: str | None,
+    prompt: str | None,
+    notes: str | list[str] | None = None,
+    iou_to_hand_marked_panels: list[float] | None = None,
+    overlay_png: str | None = None,
+) -> dict[str, Any]:
+    """Machine-readable ADR-0009 Q1 artifact for SAM-on-RGB mask review.
+
+    This is intentionally independent of any SAM runtime: tests and future demo
+    code can produce the same normalized shape from synthetic or real masks.
+    """
+    if len(quad_plausible) != len(mask_area_fractions):
+        raise ValueError("quad_plausible length must match mask_area_fractions")
+    mask_count = len(mask_area_fractions)
+    passing = sum(1 for ok in quad_plausible if ok)
+    if isinstance(notes, str):
+        note_values = [notes]
+    else:
+        note_values = list(notes or [])
+    return {
+        "artifact_type": SAM_RGB_MASKS_ARTIFACT_TYPE,
+        "schema_version": SAM_RGB_MASKS_ARTIFACT_SCHEMA_VERSION,
+        "frame_id": frame_id,
+        "backend": backend,
+        "prompt": prompt,
+        "notes": note_values,
+        "mask_count": mask_count,
+        "area_fraction_distribution": _numeric_distribution(mask_area_fractions),
+        "percent_masks_passing_quad_plausibility": (
+            None if mask_count == 0 else (passing / mask_count) * 100.0
+        ),
+        "quad_plausibility": {
+            "passing_count": passing,
+            "total_count": mask_count,
+            "per_mask": [bool(ok) for ok in quad_plausible],
+        },
+        "iou_to_hand_marked_panels": (
+            None
+            if iou_to_hand_marked_panels is None
+            else _numeric_distribution(iou_to_hand_marked_panels)
+        ),
+        "overlay_png": overlay_png,
+    }
+
 
 @dataclass(frozen=True)
 class Explainer:
@@ -316,6 +405,27 @@ register_explainer(
         ("<code>segment.module_geometry.accept_iou</code>", "<code>0.9</code> (default)", "min quad-fit IoU to accept a module"),
         ("<code>segment.module_geometry.face_inset_px</code>", "<code>2.0</code> (default)", "inset for the gated face mask"),
         ("<code>segment.module_geometry.skip_border_clipped</code>", "<code>true</code> (default)", "drop components touching the image border"),
+    ),
+)
+
+register_explainer(
+    "sam_rgb_masks",
+    index="3.6",
+    deep_dive=(
+        "<p><strong>What:</strong> Records the ADR-0009 Q1 gate output from the SAM-on-RGB backend as a normalized, per-frame artifact before any RGB&rarr;thermal transfer.</p>"
+        "<p><strong>How:</strong> The artifact carries the backend and prompt that produced the masks, mask count, area-fraction distribution, percent of masks passing quad plausibility, optional IoU distribution against hand-marked panels, and any operator notes. If no hand-marked panel labels are available, IoU is explicitly <code>null</code>.</p>"
+        "<p><strong>Why it matters:</strong> Q1 must judge whether SAM isolates clean per-module panel masks without requiring a real SAM model in tests or report rendering. Keeping this machine-readable shape separate from the legacy fused-mask confidence prevents raw SAM outputs from being hidden inside the old classical segmentation contract.</p>"
+    ),
+    impl=(
+        ("<code>sam_rgb_masks_artifact()</code>", "thermal_anomaly/trace_explain.py (this project)"),
+        ("future SAM backend per-module mask list", "thermal_anomaly/segment.py (future integration)"),
+    ),
+    params=(
+        ("<code>backend</code>", "SAM implementation/model identifier", "compare SAM 3/SAM 2.1 or checkpoint variants"),
+        ("<code>prompt</code>", "text, exemplar, box, or automatic-mask prompt description", "keeps prompt A/B results comparable"),
+        ("<code>mask_area_fractions</code>", "per-mask area / RGB-frame area", "catches over-broad sky/grass/post masks and under-segmentation"),
+        ("<code>quad_plausible</code>", "per-mask post-filter result", "tracks geometric plausibility independent of anomaly scoring"),
+        ("<code>iou_to_hand_marked_panels</code>", "distribution or <code>null</code>", "Q1 labeled-frame check when annotations exist"),
     ),
 )
 

@@ -1,0 +1,14 @@
+{
+  "segment": {
+    "backend": "sam_rgb",
+    "sam": {
+      "model": "checkpoints/sam2_b.pt",
+      "prompt_mode": "box_exemplar",
+      "text_prompts": [],
+      "failure_policy": "skip_frame"
+    }
+  },
+  "output": {
+    "sample_count": 5
+  }
+}

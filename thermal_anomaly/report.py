@@ -46,6 +46,7 @@ _CSV_BASE_COLUMNS = [
 _REPORT_CARD_LIMIT = 24
 _REPORT_DETECTION_LIMIT = 500
 _REPORT_WARNING_LIMIT = 5
+_SAM_RGB_ARTIFACT_TYPE = "sam_rgb_masks"
 
 
 def _iter_detections(manifest: dict[str, Any]) -> list[dict[str, Any]]:
@@ -147,6 +148,20 @@ def _copy_report_thermal(
     )
 
 
+def _sam_rgb_q1_artifact(artifacts: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the normalized SAM-on-RGB Q1 artifact when a frame carries one."""
+    candidates = [
+        artifacts.get("sam_rgb_masks"),
+        artifacts.get("sam_rgb_q1"),
+        artifacts.get("sam_rgb_masks_json"),
+    ]
+    candidates.extend(artifacts.values())
+    for value in candidates:
+        if isinstance(value, dict) and value.get("artifact_type") == _SAM_RGB_ARTIFACT_TYPE:
+            return value
+    return None
+
+
 def _frame_cards(manifest: dict[str, Any], out_dir: Path) -> list[dict[str, Any]]:
     """Per-frame overlay cards for the sample frames that have artifacts."""
     input_dir_str = manifest.get("input_dir", "")
@@ -161,9 +176,26 @@ def _frame_cards(manifest: dict[str, Any], out_dir: Path) -> list[dict[str, Any]
         top = max((d.get("severity_score", 0.0) for d in detections), default=0.0)
         rgb_from_out = _copy_report_rgb(input_dir, out_dir, frame)
         thermal_from_out = _copy_report_thermal(input_dir, out_dir, frame)
+        sam_rgb_q1 = _sam_rgb_q1_artifact(artifacts)
+        sam_rgb_overlay = None
+        if sam_rgb_q1:
+            overlay = sam_rgb_q1.get("overlay_png")
+            if isinstance(overlay, str):
+                sam_rgb_overlay = overlay
         preferred_image = (
             artifacts.get("detection_overlay_png")
             or artifacts.get("segment_overlay_png")
+            or (
+                artifacts.get("sam_rgb_masks_overlay_png")
+                if isinstance(artifacts.get("sam_rgb_masks_overlay_png"), str)
+                else None
+            )
+            or (
+                artifacts.get("sam_rgb_overlay_png")
+                if isinstance(artifacts.get("sam_rgb_overlay_png"), str)
+                else None
+            )
+            or sam_rgb_overlay
             or thermal_from_out
         )
 
@@ -178,6 +210,8 @@ def _frame_cards(manifest: dict[str, Any], out_dir: Path) -> list[dict[str, Any]
             "thermal_path": thermal_from_out,
             "preferred_image": preferred_image,
             "rgb_path": rgb_from_out,
+            "sam_rgb_q1": sam_rgb_q1,
+            "sam_rgb_overlay_png": sam_rgb_overlay,
         })
     return cards
 
@@ -412,6 +446,26 @@ def write_comparison_html(comparison: dict[str, Any], out_dir: Path) -> Path:
         created_utc=comparison.get("created_utc", ""),
     )
     path = out_dir / "comparison.html"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(html, encoding="utf-8")
+    return path
+
+
+def write_q1_comparison_html(comparison: dict[str, Any], out_dir: Path) -> Path:
+    """Render the SAM-on-RGB Q1 prompt-comparison HTML report."""
+    env = Environment(
+        loader=FileSystemLoader(str(_TEMPLATE_DIR)),
+        autoescape=select_autoescape(["html", "xml"]),
+    )
+    template = env.get_template("q1_compare.html.j2")
+    html = template.render(
+        comparison=comparison,
+        summary=comparison.get("summary", []),
+        frames=comparison.get("frames", []),
+        runs_dir=comparison.get("runs_dir", ""),
+        created_utc=comparison.get("created_utc", ""),
+    )
+    path = out_dir / "q1-comparison.html"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(html, encoding="utf-8")
     return path

@@ -13,6 +13,7 @@ progress.md
 
 # Python / uv / build
 .venv/
+.venv-26/
 __pycache__/
 *.pyc
 *.egg-info/

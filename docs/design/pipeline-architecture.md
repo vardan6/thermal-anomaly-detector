@@ -13,7 +13,8 @@ load → profile → preprocess → register → segment → score → character
 ```
 
 `register` (RGB↔thermal homography) is the segment-source enabler added by
-**ADR-0009**; it precedes the panel-mask transfer in `segment`.
+**ADR-0009**; its validation gate is sharpened by **ADR-0010**. It precedes the
+panel-mask transfer in `segment`.
 
 Each stage is advisory-and-continuing (ADR-0002): it warns/configures and never
 halts; a single undecodable frame is logged-and-skipped, never the batch.
@@ -46,35 +47,58 @@ produced the false-positive flood the redesign fixes.
   config/code changes auto-invalidate. Cache entries are written atomically so
   multiple workers hitting the same source bytes cannot leave a partial `.npz`.
 
-### register `[NOW]` (ADR-0009)
-- Estimate a **homography `H` mapping RGB↔thermal** so an RGB-space panel mask can
+### register `[NOW]` (ADR-0009, ADR-0010)
+- Estimate a **homography `H` mapping RGB→thermal** so an RGB-space panel mask can
   be projected into thermal pixel space. The two sensors share a fixed rig (RGB
-  1920×1080, thermal 640×512, different FOV), so `H` is estimated once from a few
-  pairs via **cross-modal (edge / mutual-information) matching** and reused;
-  per-frame refinement only if `H` proves unstable.
+  1920×1080, thermal 640×512, different FOV), but the rig is moving and the cameras
+  have nonzero baseline, so `H` must be validated on the **panel faces** that will
+  be scored. A single global `H` is the first measured rung and can be near-exact
+  when panel faces are coplanar; row/depth parallax only forces piecewise models
+  when the residual field says it does.
 - A **naive resize/paste of the RGB mask onto the thermal is rejected** — the FOVs
-  and resolutions differ. `H` is the bridge.
-- **Riskiest new component** — validate homography stability first (Q2 gate,
-  ADR-0009): panel-frame corner reprojection error within a few thermal px and
-  near-constant `H` across frames. If unstable → the ADR-0009 Q2 failure branch
-  (per-row `H` / manual corner clicks / larger inset), not silent thermal fallback.
+  and resolutions differ. `H` is the bridge. When an estimator requires equal-sized
+  edge images, preserve RGB aspect ratio by cover-cropping into the thermal canvas;
+  never stretch width and height independently.
+- **Riskiest component** — validate transfer first (Q2 gate, ADR-0009/ADR-0010):
+  capture timing is a precondition; panel-face correspondences provide the error
+  budget; residual **direction** plus magnitude routes the fix. If one global `H`
+  fails, climb the measured ladder: undistort/refit for radial residuals,
+  semantic/piecewise homography for row/depth residuals, and only then per-panel or
+  local warps. Do not silently fall back to thermal segmentation.
 - **Q2 gate artifact (per frame, machine-readable — the go/no-go input, not overlays):**
   ```json
   {"frame_id": "...", "method": "correspondences", "H": [[...]],
+   "timing": {"status": "unknown|bounded|fail", "offset_ms": null, "motion_px": null},
+   "correspondence_count": 12, "ransac_inlier_count": 10,
    "mean_reproj_error_px": 1.7, "max_reproj_error_px": 3.9,
-   "reproj_error_by_depth_band": {"near": 1.1, "far": 3.9},
+   "mean_residual_vector_px": [0.4, -0.2],
+   "reproj_error_by_depth_band": {
+     "near": {"count": 2, "mean_reproj_error_px": 1.2, "max_reproj_error_px": 1.5,
+              "mean_residual_vector_px": [0.1, 0.2]},
+     "mid": null,
+     "far": {"count": 2, "mean_reproj_error_px": 3.1, "max_reproj_error_px": 3.9,
+             "mean_residual_vector_px": [0.9, -0.4]}
+   },
    "edge_overlap": 0.42, "converged": true}
   ```
-  Pass criteria live in ADR-0009: error **stratified by depth band** (one global `H`
-  must hold across all rows present), and `max_reproj_error_px < inset_margin_px` since
-  transfer warps only the inset interior. Compare `H` across frames by projecting the
-  *same* RGB panel corners through each candidate and measuring thermal-pixel spread —
-  never by comparing raw matrix coefficients.
-- **`run` vs `register` contract (current):** `register` is presently a **`pipeline-demo`
-  gate artifact only** — production `run` does not yet emit a register record (no `H`, no
-  reprojection warnings in the manifest). It becomes a mandatory `run` stage **only when
-  the SAM backend consumes `H`**; until then `run` follows the pre-register order. This is
-  the one intentional deviation from "pipeline-demo mirrors run" (see pipeline-demo below).
+  Pass criteria live in ADR-0009/ADR-0010: timing bounded; enough correspondences
+  on panel faces; RANSAC inliers recorded; error **stratified by depth band** (one
+  global `H` must hold across all rows present); residual vectors show no systematic
+  timing/distortion/parallax pattern; and `max_reproj_error_px < inset_margin_px`
+  since transfer warps only the inset interior. Compare `H` across frames by
+  projecting the *same* RGB panel corners through each candidate and measuring
+  thermal-pixel spread — never by comparing raw matrix coefficients.
+- **`run` vs `pipeline-demo` input/emission contract:** `run --input` accepts an
+  images directory and recursively discovers thermal frames; `pipeline-demo --input`
+  accepts one thermal image. Demo always emits the `register_homography` trace and gate
+  JSON so Q2 can be reviewed per frame. `run` emits per-frame `register` /
+  `register_gate` records and writes `register/*_gate.json` only when
+  `segment.backend = "sam_rgb"`; classical/default runs keep the pre-register order.
+- **Automatic estimator direction (proposal, gated):** once SAM masks are available,
+  use their module polygons/corners/grid structure as the preferred image-only
+  correspondence proposal source. A SAM-guided semantic multi-homography is the
+  preferred fallback when residuals stratify by row/depth; hard-coded near/mid/far
+  `H` is the simpler special case.
 
 ### segment `[NOW]` (primary path = SAM-on-RGB, ADR-0009)
 - **Primary backend: SAM on the RGB image.** SAM (SAM 3 concept/exemplar prompt
@@ -110,6 +134,12 @@ produced the false-positive flood the redesign fixes.
   For SAM 2.1, plan how one exemplar box becomes *all* modules (repeated prompting,
   box/grid proposals, or automatic mask generation + panel-shaped filtering). Rank the
   A/B on the Q1 gate artifact (ADR-0009), not on raw per-prompt mask counts.
+- **Q1 gate artifact (per frame/prompt, machine-readable):** the normalized SAM
+  mask record carries backend, prompt, `mask_count`, an area-fraction distribution,
+  percent of masks passing quad plausibility, optional IoU distribution against
+  hand-marked panel masks (`null` when labels are unavailable), notes, and an
+  optional overlay path. The contract is independent of the SAM runtime so report
+  rendering and tests can validate the artifact shape without loading a model.
 - **Fallback backends (classical, no-GPU):** the two classical backends
   (**geometric** edges/lines/contours + **intensity/texture-band**) and the ADR-0008
   quad fit remain available but are no longer the primary path. Panels are
@@ -169,10 +199,9 @@ produced the false-positive flood the redesign fixes.
 - **Must execute the same stage entry points as `run`** (`profile_frame →
   preprocess_frame → segment_frame → score_frame → characterize_frame`). The
   mode is a thin wrapper around the real pipeline path, not a second demo-only
-  implementation. **One deliberate, temporary exception:** demo emits the `register`
-  step (Q2 gate observability) while `run` does not yet — because SAM does not consume
-  `H` in production yet (see register above). When the SAM backend lands, `register`
-  becomes a `run` stage too and this exception closes.
+  implementation. **One deliberate exception:** demo emits the `register` step for
+  Q2 observability even when the selected backend is classical; `run` emits register
+  records only when the selected backend consumes `H`.
 - **Must honor the same resolved method/variant choices as `run`** for any
   stage where `run` exposes selectable algorithms/options (today that is the
   scoring method / fused-channel surface; future selectable stages inherit the
@@ -271,7 +300,10 @@ Current contract shape:
 - **Detection-scope semantics** are part of the contract: `location_scope:
   panel_only` means the hit was constrained to segmented panel area;
   `outside_panel_scope` means segmentation degraded and full-frame fallback was
-  used, so downstream tooling must treat it as lower-confidence context.
+  used, so downstream tooling must treat it as lower-confidence context. Under
+  ADR-0009 this fallback is reachable only on the classical path with
+  `classical_fallback_allowed`; the primary `sam_rgb` path emits no full-frame
+  scope and skips/flags such frames instead.
 
 ## 6. Packaging & portability `[NOW]` (ADR-0007)
 

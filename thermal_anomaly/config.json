@@ -23,6 +23,7 @@
   },
   "register": {
     "method": "ecc_edges",
+    "min_edge_overlap": 0.1,
     "edge": {
       "canny_low": 50,
       "canny_high": 150,
@@ -35,7 +36,8 @@
     "correspondences": []
   },
   "segment": {
-    "backends": ["intensity_band", "geometric"],
+    "backend": "classical_thermal",
+    "classical_fallback_allowed": false,
     "min_confidence": 0.3,
     "module_aspect_max": 6.0,
     "module_geometry": {
@@ -53,6 +55,16 @@
       "canny_low": 50,
       "canny_high": 150,
       "morph_kernel": 5
+    },
+    "sam": {
+      "model": "checkpoints/sam2_b.pt",
+      "device": "cuda",
+      "prompt_mode": "box_exemplar",
+      "text_prompts": ["solar panel", "photovoltaic module"],
+      "confidence_threshold": 0.25,
+      "min_mask_area_frac": 0.001,
+      "max_mask_area_frac": 0.25,
+      "failure_policy": "skip_frame"
     }
   },
   "score": {

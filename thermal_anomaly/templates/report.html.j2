@@ -22,6 +22,8 @@
   .card img { width: 100%; display: block; background: #0002; }
   .card .body { padding: .5rem .7rem; font-size: .82rem; }
   .card .fid { font-weight: 600; word-break: break-all; }
+  .q1 { margin-top: .45rem; padding-top: .4rem; border-top: 1px solid #8883; color: #555; }
+  .q1 code { font-size: .78rem; }
   table { border-collapse: collapse; width: 100%; font-size: .82rem; }
   th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #8883; }
   th { cursor: pointer; user-select: none; position: sticky; top: 0; background: Canvas; }
@@ -173,12 +175,22 @@
   <div class="cards">
     {% for c in cards %}
     <div class="card">
-      {% if c.detection_overlay_png %}<img src="{{ c.detection_overlay_png }}" alt="detections {{ c.frame_id }}" loading="lazy" data-full="{{ c.detection_overlay_png }}"{% if c.rgb_path %} data-rgb="{{ c.rgb_path }}"{% endif %}>{% endif %}
+      {% if c.preferred_image %}<img src="{{ c.preferred_image }}" alt="frame {{ c.frame_id }}" loading="lazy" data-full="{{ c.preferred_image }}"{% if c.rgb_path %} data-rgb="{{ c.rgb_path }}"{% endif %}>{% endif %}
       <div class="body">
         <div class="fid">{{ c.frame_id }}</div>
         {{ c.detection_count }} detection(s) · top severity {{ c.top_severity }}
         {% if c.profile %}<br>quality:
           <span class="badge g-{{ c.profile.worst_grade }}">{{ c.profile.worst_grade }}</span>{% endif %}
+        {% if c.sam_rgb_q1 %}
+        <div class="q1">
+          SAM RGB Q1:
+          {{ c.sam_rgb_q1.mask_count }} mask(s),
+          quad pass {{ c.sam_rgb_q1.percent_masks_passing_quad_plausibility }}%,
+          IoU {{ c.sam_rgb_q1.iou_to_hand_marked_panels.median if c.sam_rgb_q1.iou_to_hand_marked_panels else "null" }}<br>
+          <code>{{ c.sam_rgb_q1.backend or "unknown" }}</code>
+          {% if c.sam_rgb_q1.prompt %} · <code>{{ c.sam_rgb_q1.prompt }}</code>{% endif %}
+        </div>
+        {% endif %}
       </div>
     </div>
     {% endfor %}
@@ -298,8 +310,8 @@ document.querySelectorAll('.card img[data-full]').forEach(img => {
 
 // Frame-image map: frame_id → {thermal, rgb} — built from sample cards only.
 const frameImg = {
-  {% for c in cards %}{% if c.detection_overlay_png %}
-  {{ c.frame_id | tojson }}: { thermal: {{ c.detection_overlay_png | tojson }}, rgb: {{ (c.rgb_path or '') | tojson }} },
+  {% for c in cards %}{% if c.preferred_image %}
+  {{ c.frame_id | tojson }}: { thermal: {{ c.preferred_image | tojson }}, rgb: {{ (c.rgb_path or '') | tojson }} },
   {% endif %}{% endfor %}
 };
 

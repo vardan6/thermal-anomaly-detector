@@ -15,9 +15,14 @@ from thermal_anomaly.cli import (
     BAKEOFF_METHODS,
     DEFAULT_VARIANT_ID,
     Variant,
+    _process_one_frame,
     _print_variant_summary,
     main,
 )
+from thermal_anomaly.config import load_config
+from thermal_anomaly.loader import ThermalFrame
+from thermal_anomaly.register import RegistrationResult
+from thermal_anomaly.segment import SegmentationResult
 
 
 def _write_demo_frame(path: Path) -> None:
@@ -25,6 +30,44 @@ def _write_demo_frame(path: Path) -> None:
     image[20:40, 28:52] = 150
     image[28:34, 36:44] = 240
     assert cv2.imwrite(str(path), image)
+
+
+def _write_rgb_frame(path: Path) -> None:
+    image = np.zeros((64, 80, 3), dtype=np.uint8)
+    image[18:42, 24:56] = (20, 140, 220)
+    assert cv2.imwrite(str(path), image)
+
+
+def _sam_config() -> dict:
+    config = load_config()
+    config["segment"]["backend"] = "sam_rgb"
+    config["runtime"]["process_count"] = 1
+    config["output"]["sample_count"] = 0
+    return config
+
+
+def _fake_registration() -> RegistrationResult:
+    return RegistrationResult(
+        H=np.eye(3, dtype=np.float64),
+        method="correspondences",
+        converged=True,
+        thermal_size=(80, 64),
+        rgb_size=(80, 64),
+        mean_reproj_error=0.0,
+        max_reproj_error=0.0,
+    )
+
+
+def _empty_seg(pre) -> SegmentationResult:
+    return SegmentationResult(
+        frame_id=pre.frame_id,
+        panel_mask=np.zeros(pre.shape, dtype=bool),
+        modules=[],
+        confidence=0.0,
+        degraded=True,
+        backend="sam_rgb",
+        notes=[],
+    )
 
 
 def test_bad_input_dir_exits_cleanly(tmp_path, capsys):
@@ -340,6 +383,246 @@ def test_pipeline_demo_methods_fan_out_variants(tmp_path):
     white_tophat = json.loads((out_dir / "white_tophat" / "trace.json").read_text(encoding="utf-8"))
     default = json.loads((out_dir / "default" / "trace.json").read_text(encoding="utf-8"))
     assert len({zscore["config_hash"], white_tophat["config_hash"], default["config_hash"]}) == 3
+
+
+def test_run_sam_backend_passes_rgb_and_registration_and_records_gate(tmp_path, monkeypatch):
+    track = tmp_path / "track"
+    thermal_dir = track / "thermal"
+    rgb_dir = track / "rgb"
+    thermal_dir.mkdir(parents=True)
+    rgb_dir.mkdir()
+    thermal = thermal_dir / "frame.png"
+    rgb = rgb_dir / "frame.jpg"
+    _write_demo_frame(thermal)
+    _write_rgb_frame(rgb)
+    frame = ThermalFrame("frame", thermal, rgb)
+    config = _sam_config()
+    out_dir = tmp_path / "out"
+    variant = Variant(DEFAULT_VARIANT_ID, list(config["score"]["fuse_channels"]), out_dir)
+    out_dir.mkdir()
+    seen: dict[str, object] = {}
+    registration = _fake_registration()
+
+    def fake_estimate(rgb_bgr, thermal_u8, cfg):
+        seen["estimate_rgb_shape"] = rgb_bgr.shape
+        seen["estimate_thermal_shape"] = thermal_u8.shape
+        seen["register_cfg"] = cfg
+        return registration
+
+    def fake_segment(pre, cfg, *, rgb_bgr=None, registration=None):
+        seen["segment_rgb_shape"] = rgb_bgr.shape
+        seen["segment_registration"] = registration
+        return SegmentationResult(
+            frame_id=pre.frame_id,
+            panel_mask=np.zeros(pre.shape, dtype=bool),
+            modules=[],
+            confidence=0.0,
+            degraded=True,
+            backend="sam_rgb",
+            notes=["synthetic SAM Q1"],
+            sam_rgb_q1={
+                "backend": "checkpoints/sam3.pt",
+                "prompt": "solar panel",
+                "mask_count": 0,
+                "area_fraction_distribution": {
+                    "count": 0,
+                    "values": [],
+                    "min": None,
+                    "p25": None,
+                    "median": None,
+                    "p75": None,
+                    "max": None,
+                    "mean": None,
+                },
+                "percent_masks_passing_quad_plausibility": 0.0,
+                "quad_plausibility": {
+                    "passing_count": 0,
+                    "total_count": 0,
+                    "per_mask": [],
+                },
+                "iou_to_hand_marked_panels": None,
+            },
+        )
+
+    monkeypatch.setattr("thermal_anomaly.cli.estimate_homography", fake_estimate)
+    monkeypatch.setattr("thermal_anomaly.cli.segment_frame", fake_segment)
+
+    result = _process_one_frame(
+        0,
+        frame,
+        tmp_path,
+        config,
+        [(variant.variant_id, variant.fuse_channels, variant.out_dir)],
+        tmp_path / "cache",
+        set(),
+        False,
+    )
+
+    record = result.variant_results[0].record
+    assert seen["estimate_rgb_shape"] == (64, 80, 3)
+    assert seen["estimate_thermal_shape"] == (64, 80)
+    assert seen["register_cfg"] is config["register"]
+    assert seen["segment_rgb_shape"] == (64, 80, 3)
+    assert seen["segment_registration"] is registration
+    assert record["register"]["converged"] is True
+    assert record["register_gate"]["converged"] is True
+    gate_path = out_dir / record["artifacts"]["register_gate_json"]
+    assert gate_path.is_file()
+    assert json.loads(gate_path.read_text(encoding="utf-8"))["frame_id"] == "frame"
+    q1_path = out_dir / record["artifacts"]["sam_rgb_masks_json"]
+    assert q1_path.is_file()
+    assert record["artifacts"]["sam_rgb_masks"]["artifact_type"] == "sam_rgb_masks"
+    assert json.loads(q1_path.read_text(encoding="utf-8"))["prompt"] == "solar panel"
+
+
+def test_compare_q1_summarizes_prompt_runs(tmp_path):
+    runs = tmp_path / "runs"
+    for prompt, dirname, mask_count in [
+        ("solar panel", "solar-panel", 2),
+        ("photovoltaic module", "photovoltaic-module", 3),
+        ("image-exemplar", "image-exemplar", 1),
+    ]:
+        run_dir = runs / dirname
+        artifact_dir = run_dir / "segment"
+        artifact_dir.mkdir(parents=True)
+        artifact = {
+            "artifact_type": "sam_rgb_masks",
+            "schema_version": 1,
+            "frame_id": "track/thermal/frame001",
+            "backend": "checkpoints/sam3.pt",
+            "prompt": prompt,
+            "notes": [],
+            "mask_count": mask_count,
+            "area_fraction_distribution": {
+                "count": mask_count,
+                "values": [0.1] * mask_count,
+                "min": 0.1,
+                "p25": 0.1,
+                "median": 0.1,
+                "p75": 0.1,
+                "max": 0.1,
+                "mean": 0.1,
+            },
+            "percent_masks_passing_quad_plausibility": 100.0,
+            "quad_plausibility": {
+                "passing_count": mask_count,
+                "total_count": mask_count,
+                "per_mask": [True] * mask_count,
+            },
+            "iou_to_hand_marked_panels": None,
+            "overlay_png": "segment/frame001_modules.png",
+        }
+        (artifact_dir / "frame001_sam_rgb_masks.json").write_text(
+            json.dumps(artifact),
+            encoding="utf-8",
+        )
+        (run_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "variant_id": "default",
+                    "config_label": dirname,
+                    "config": {"segment": {"sam": {"prompt_mode": "text"}}},
+                    "frames": [
+                        {
+                            "frame_id": "track/thermal/frame001",
+                            "artifacts": {
+                                "sam_rgb_masks_json": "segment/frame001_sam_rgb_masks.json",
+                                "segment_overlay_png": "segment/frame001_modules.png",
+                            },
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    out = tmp_path / "q1"
+    rc = main(["compare-q1", "--runs", str(runs), "--out", str(out)])
+
+    assert rc == 0
+    comparison = json.loads((out / "q1-comparison.json").read_text(encoding="utf-8"))
+    assert comparison["artifact_type"] == "sam_rgb_q1_prompt_comparison"
+    assert {row["prompt"] for row in comparison["summary"]} == {
+        "solar panel",
+        "photovoltaic module",
+        "image-exemplar",
+    }
+    assert len(comparison["frames"]) == 3
+    html = (out / "q1-comparison.html").read_text(encoding="utf-8")
+    assert "SAM RGB Q1 Prompt Comparison" in html
+    assert "solar panel" in html
+    assert "Q1 JSON" in html
+
+
+def test_pipeline_demo_sam_uses_register_trace_and_q1_overlay(tmp_path, monkeypatch):
+    track = tmp_path / "track"
+    thermal_dir = track / "thermal"
+    rgb_dir = track / "rgb"
+    thermal_dir.mkdir(parents=True)
+    rgb_dir.mkdir()
+    thermal = thermal_dir / "frame.png"
+    rgb = rgb_dir / "frame.jpg"
+    _write_demo_frame(thermal)
+    _write_rgb_frame(rgb)
+
+    config = _sam_config()
+    config_path = tmp_path / "sam-config.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    out_dir = tmp_path / "demo-out"
+    registration = _fake_registration()
+    seen: dict[str, object] = {}
+
+    def fake_estimate(rgb_bgr, thermal_u8, cfg):
+        seen["registered"] = True
+        return registration
+
+    def fake_segment(pre, cfg, tracer=None, *, rgb_bgr=None, registration=None):
+        seen["rgb_shape"] = rgb_bgr.shape
+        seen["registration"] = registration
+        if tracer is not None:
+            tracer(
+                {
+                    "stage": "segment",
+                    "step_id": "sam_q1_masks",
+                    "name": "SAM Q1 masks",
+                    "description": "d",
+                    "rationale": "r",
+                    "values": {"mask_count": 1},
+                    "artifacts": {
+                        "sam_q1_mask_overlay": np.full(pre.shape, 255, dtype=np.uint8)
+                    },
+                }
+            )
+        return _empty_seg(pre)
+
+    monkeypatch.setattr("thermal_anomaly.cli.estimate_homography", fake_estimate)
+    monkeypatch.setattr("thermal_anomaly.cli.segment_frame", fake_segment)
+
+    rc = main(
+        [
+            "pipeline-demo",
+            "--input",
+            str(thermal),
+            "--config",
+            str(config_path),
+            "--out",
+            str(out_dir),
+            "--no-geometry",
+        ]
+    )
+
+    assert rc == 0
+    assert seen["registered"] is True
+    assert seen["rgb_shape"] == (64, 80, 3)
+    assert seen["registration"] is registration
+    trace = json.loads((out_dir / "trace.json").read_text(encoding="utf-8"))
+    register_entry = next(entry for entry in trace["trace"] if entry["step_id"] == "register_homography")
+    q1_entry = next(entry for entry in trace["trace"] if entry["step_id"] == "sam_q1_masks")
+    assert register_entry["artifacts"]["register_gate_json"].endswith(".json")
+    assert (out_dir / register_entry["artifacts"]["register_gate_json"]).is_file()
+    assert q1_entry["artifacts"]["sam_q1_mask_overlay"].endswith(".png")
+    assert q1_entry["artifacts"]["sam_q1_mask_overlay_png"].endswith(".png")
+    assert (out_dir / q1_entry["artifacts"]["sam_q1_mask_overlay_png"]).is_file()
 
 
 def test_run_can_append_quad_prototype_artifacts_for_sampled_frames(tmp_path):

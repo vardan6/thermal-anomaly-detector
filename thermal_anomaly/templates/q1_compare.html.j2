@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thermal Anomaly - SAM RGB Q1 Comparison</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 1.5rem; line-height: 1.45; }
+  h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.1rem; margin: 1.75rem 0 .6rem; border-bottom: 1px solid #8884; padding-bottom: .2rem; }
+  .meta, .note { color: #888; font-size: .85rem; }
+  .links { display: flex; flex-wrap: wrap; gap: .75rem; margin: .9rem 0 1.2rem; font-size: .9rem; }
+  .links a { color: #4a90d9; text-decoration: none; }
+  .links a:hover { text-decoration: underline; }
+  .tablewrap { max-height: 68vh; overflow: auto; border: 1px solid #8884; border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: .82rem; }
+  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #8883; vertical-align: top; }
+  th { position: sticky; top: 0; background: Canvas; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  code { font-size: .82em; }
+  .na { color: #aaa; font-style: italic; }
+</style>
+</head>
+<body>
+<h1>SAM RGB Q1 Prompt Comparison</h1>
+<div class="meta">{{ created_utc }} · {{ summary | length }} prompt(s) · <code>{{ runs_dir }}</code></div>
+<div class="links">
+  <a href="q1-comparison.json">Q1 comparison JSON</a>
+</div>
+
+<h2>Prompt Summary</h2>
+<p class="note">Normalized Q1 metrics only. This page is for repeatable review and does not choose the winning prompt.</p>
+<div class="tablewrap">
+<table>
+  <thead>
+    <tr>
+      <th>Prompt</th>
+      <th>Frames</th>
+      <th>Records</th>
+      <th>Mean masks</th>
+      <th>Mean quad pass</th>
+      <th>Mean median area frac</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in summary %}
+  <tr>
+    <td><code>{{ row.prompt }}</code></td>
+    <td class="num">{{ row.frame_count }}</td>
+    <td class="num">{{ row.record_count }}</td>
+    <td class="num">{% if row.mean_mask_count is not none %}{{ "%.2f" | format(row.mean_mask_count) }}{% else %}<span class="na">n/a</span>{% endif %}</td>
+    <td class="num">{% if row.mean_quad_pass_percent is not none %}{{ "%.1f" | format(row.mean_quad_pass_percent) }}%{% else %}<span class="na">n/a</span>{% endif %}</td>
+    <td class="num">{% if row.mean_area_fraction_median is not none %}{{ "%.6f" | format(row.mean_area_fraction_median) }}{% else %}<span class="na">n/a</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>Frame Records</h2>
+<div class="tablewrap">
+<table>
+  <thead>
+    <tr>
+      <th>Frame</th>
+      <th>Prompt</th>
+      <th>Backend</th>
+      <th>Masks</th>
+      <th>Median area frac</th>
+      <th>Area spread</th>
+      <th>Quad pass</th>
+      <th>Overlay</th>
+      <th>JSON</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in frames %}
+  <tr>
+    <td><code>{{ row.frame_id }}</code></td>
+    <td><code>{{ row.prompt }}</code></td>
+    <td><code>{{ row.backend or "unknown" }}</code></td>
+    <td class="num">{{ row.mask_count }}</td>
+    <td class="num">{% if row.area_fraction_median is not none %}{{ "%.6f" | format(row.area_fraction_median) }}{% else %}<span class="na">n/a</span>{% endif %}</td>
+    <td class="num">{% if row.area_fraction_spread is not none %}{{ "%.6f" | format(row.area_fraction_spread) }}{% else %}<span class="na">n/a</span>{% endif %}</td>
+    <td class="num">{% if row.quad_pass_percent is not none %}{{ "%.1f" | format(row.quad_pass_percent) }}%{% else %}<span class="na">n/a</span>{% endif %}</td>
+    <td>{% if row.overlay_png %}<a href="{{ row.run }}/{{ row.overlay_png }}">overlay</a>{% else %}<span class="na">none</span>{% endif %}</td>
+    <td>{% if row.sam_rgb_masks_json %}<a href="{{ row.run }}/{{ row.sam_rgb_masks_json }}">Q1 JSON</a>{% else %}<span class="na">inline</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+</body>
+</html>

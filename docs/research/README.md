@@ -21,7 +21,13 @@ same thing is not re-described in two places.
    segmenting **individual panels as trapezoids/polygons** (quad fit, IoU filter,
    border exclusion, perspective rectify), edge-panel handling, and library/algorithm
    options (PV-Hawk, SAM, classical Hough). Backs ADR-0008.
-6. Bakeoff (one unit of work — a completed comparison cycle):
+6. [`sam-rgb-segmentation.md`](sam-rgb-segmentation.md) — rationale for the
+   ADR-0009 primary path: segment PV modules on paired RGB with SAM, strip frames,
+   and transfer masks to thermal coordinates.
+7. [`rgb-thermal-registration.md`](rgb-thermal-registration.md) — focused research
+   on why RGB/thermal overlays can drift in oblique PV imagery and what to do when
+   one global homography fails.
+8. Bakeoff (one unit of work — a completed comparison cycle):
    - [`algorithm-bakeoff-runbook.md`](algorithm-bakeoff-runbook.md) — the **plan**:
      owns the method set, scope, commands, and expected artifacts for one cycle.
    - [`algorithm-bakeoff-runbook-recommendations.md`](algorithm-bakeoff-runbook-recommendations.md)
@@ -38,6 +44,8 @@ same thing is not re-described in two places.
 | Bakeoff plan (method set, commands, artifacts) | `algorithm-bakeoff-runbook.md` |
 | Bakeoff keep/drop outcome | `algorithm-bakeoff-runbook-recommendations.md` |
 | Panel-shape geometry (quad/polygon, border, edge panels, libs) | `panel-segmentation-geometry.md` |
+| SAM-on-RGB segmentation rationale | `sam-rgb-segmentation.md` |
+| RGB/thermal registration failure modes and fallback options | `rgb-thermal-registration.md` |
 | **Pipeline stages** (status of each step) | `../pipeline-steps.md` (not here) |
 
 ## Known tensions / caveats

@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "pack_id": "a2b-panel-face-correspondence-pack-20260703",
+  "roadmap_slice": "Lane B / A2b",
+  "purpose": "Five-frame Q2 validation evidence pack for panel-face RGB-to-thermal correspondences.",
+  "status": "incomplete_hitl_required",
+  "method": "correspondences",
+  "source_gate_run": {
+    "summary_json": "outputs/a2-q2-gate-20260703/a2-q2-register-summary.json",
+    "dataset": "input/task_images/92 deterministic 5-frame sample indices [0, 89, 178, 267, 356]",
+    "previous_method": "ecc_edges",
+    "previous_limitation": "register.correspondences was empty, so reprojection and depth-band metrics were unavailable."
+  },
+  "image_geometry_px": {
+    "rgb": {"width": 1920, "height": 1080},
+    "thermal": {"width": 640, "height": 512}
+  },
+  "completion_criteria": {
+    "timing": "Each frame needs bounded RGB/thermal capture offset evidence, not only matching filename stems.",
+    "correspondences": "Each frame needs 8-12 completed panel-face correspondences before it can drive register.method=correspondences.",
+    "distribution": "Completed correspondences should cover near/mid/far panel rows and left/right image regions when visible.",
+    "no_invention": "Null coordinates are placeholders for HITL clicks; do not fill by interpolation or from ECC overlay appearance."
+  },
+  "slot_template": [
+    {"slot_id": "near_left_1", "depth_band": "near", "side": "left"},
+    {"slot_id": "near_left_2", "depth_band": "near", "side": "left"},
+    {"slot_id": "near_right_1", "depth_band": "near", "side": "right"},
+    {"slot_id": "near_right_2", "depth_band": "near", "side": "right"},
+    {"slot_id": "mid_left_1", "depth_band": "mid", "side": "left"},
+    {"slot_id": "mid_left_2", "depth_band": "mid", "side": "left"},
+    {"slot_id": "mid_right_1", "depth_band": "mid", "side": "right"},
+    {"slot_id": "mid_right_2", "depth_band": "mid", "side": "right"},
+    {"slot_id": "far_left_1", "depth_band": "far", "side": "left"},
+    {"slot_id": "far_left_2", "depth_band": "far", "side": "left"},
+    {"slot_id": "far_right_1", "depth_band": "far", "side": "right"},
+    {"slot_id": "far_right_2", "depth_band": "far", "side": "right"}
+  ],
+  "frames": [
+    {
+      "frame_id": "thermal/20260618_182612_756",
+      "thermal_path": "input/task_images/92/thermal/20260618_182612_756.png",
+      "rgb_path": "input/task_images/92/rgb/20260618_182612_756.jpg",
+      "thermal_timestamp_from_filename": "2026-06-18T18:26:12.756",
+      "rgb_timestamp_from_filename": "2026-06-18T18:26:12.756",
+      "filename_time_delta_ms_rgb_minus_thermal": 0.0,
+      "bounded_offset": {
+        "status": "filename_stems_match_only__hardware_bound_missing",
+        "offset_bound_ms": null,
+        "motion_px_at_bound": null,
+        "evidence": "RGB and thermal filenames share the same timestamp stem; hardware/capture metadata bound still needs HITL confirmation."
+      },
+      "register_config_target": {"method": "correspondences", "correspondences": []},
+      "correspondence_slots": [
+        {"slot_id": "near_left_1", "depth_band": "near", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_left_2", "depth_band": "near", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_right_1", "depth_band": "near", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_right_2", "depth_band": "near", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_left_1", "depth_band": "mid", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_left_2", "depth_band": "mid", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_right_1", "depth_band": "mid", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_right_2", "depth_band": "mid", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_left_1", "depth_band": "far", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_left_2", "depth_band": "far", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_right_1", "depth_band": "far", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_right_2", "depth_band": "far", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"}
+      ]
+    },
+    {
+      "frame_id": "thermal/20260618_182630_568",
+      "thermal_path": "input/task_images/92/thermal/20260618_182630_568.png",
+      "rgb_path": "input/task_images/92/rgb/20260618_182630_568.jpg",
+      "thermal_timestamp_from_filename": "2026-06-18T18:26:30.568",
+      "rgb_timestamp_from_filename": "2026-06-18T18:26:30.568",
+      "filename_time_delta_ms_rgb_minus_thermal": 0.0,
+      "bounded_offset": {
+        "status": "filename_stems_match_only__hardware_bound_missing",
+        "offset_bound_ms": null,
+        "motion_px_at_bound": null,
+        "evidence": "RGB and thermal filenames share the same timestamp stem; hardware/capture metadata bound still needs HITL confirmation."
+      },
+      "register_config_target": {"method": "correspondences", "correspondences": []},
+      "correspondence_slots": [
+        {"slot_id": "near_left_1", "depth_band": "near", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_left_2", "depth_band": "near", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_right_1", "depth_band": "near", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_right_2", "depth_band": "near", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_left_1", "depth_band": "mid", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_left_2", "depth_band": "mid", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_right_1", "depth_band": "mid", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_right_2", "depth_band": "mid", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_left_1", "depth_band": "far", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_left_2", "depth_band": "far", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_right_1", "depth_band": "far", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_right_2", "depth_band": "far", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"}
+      ]
+    },
+    {
+      "frame_id": "thermal/20260618_182648_380",
+      "thermal_path": "input/task_images/92/thermal/20260618_182648_380.png",
+      "rgb_path": "input/task_images/92/rgb/20260618_182648_380.jpg",
+      "thermal_timestamp_from_filename": "2026-06-18T18:26:48.380",
+      "rgb_timestamp_from_filename": "2026-06-18T18:26:48.380",
+      "filename_time_delta_ms_rgb_minus_thermal": 0.0,
+      "bounded_offset": {
+        "status": "filename_stems_match_only__hardware_bound_missing",
+        "offset_bound_ms": null,
+        "motion_px_at_bound": null,
+        "evidence": "RGB and thermal filenames share the same timestamp stem; hardware/capture metadata bound still needs HITL confirmation."
+      },
+      "register_config_target": {"method": "correspondences", "correspondences": []},
+      "correspondence_slots": [
+        {"slot_id": "near_left_1", "depth_band": "near", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_left_2", "depth_band": "near", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_right_1", "depth_band": "near", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_right_2", "depth_band": "near", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_left_1", "depth_band": "mid", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_left_2", "depth_band": "mid", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_right_1", "depth_band": "mid", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_right_2", "depth_band": "mid", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_left_1", "depth_band": "far", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_left_2", "depth_band": "far", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_right_1", "depth_band": "far", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_right_2", "depth_band": "far", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"}
+      ]
+    },
+    {
+      "frame_id": "thermal/20260618_182706_190",
+      "thermal_path": "input/task_images/92/thermal/20260618_182706_190.png",
+      "rgb_path": "input/task_images/92/rgb/20260618_182706_190.jpg",
+      "thermal_timestamp_from_filename": "2026-06-18T18:27:06.190",
+      "rgb_timestamp_from_filename": "2026-06-18T18:27:06.190",
+      "filename_time_delta_ms_rgb_minus_thermal": 0.0,
+      "bounded_offset": {
+        "status": "filename_stems_match_only__hardware_bound_missing",
+        "offset_bound_ms": null,
+        "motion_px_at_bound": null,
+        "evidence": "RGB and thermal filenames share the same timestamp stem; hardware/capture metadata bound still needs HITL confirmation."
+      },
+      "register_config_target": {"method": "correspondences", "correspondences": []},
+      "correspondence_slots": [
+        {"slot_id": "near_left_1", "depth_band": "near", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_left_2", "depth_band": "near", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_right_1", "depth_band": "near", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_right_2", "depth_band": "near", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_left_1", "depth_band": "mid", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_left_2", "depth_band": "mid", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_right_1", "depth_band": "mid", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_right_2", "depth_band": "mid", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_left_1", "depth_band": "far", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_left_2", "depth_band": "far", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_right_1", "depth_band": "far", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_right_2", "depth_band": "far", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"}
+      ]
+    },
+    {
+      "frame_id": "thermal/20260618_182724_000",
+      "thermal_path": "input/task_images/92/thermal/20260618_182724_000.png",
+      "rgb_path": "input/task_images/92/rgb/20260618_182724_000.jpg",
+      "thermal_timestamp_from_filename": "2026-06-18T18:27:24.000",
+      "rgb_timestamp_from_filename": "2026-06-18T18:27:24.000",
+      "filename_time_delta_ms_rgb_minus_thermal": 0.0,
+      "bounded_offset": {
+        "status": "filename_stems_match_only__hardware_bound_missing",
+        "offset_bound_ms": null,
+        "motion_px_at_bound": null,
+        "evidence": "RGB and thermal filenames share the same timestamp stem; hardware/capture metadata bound still needs HITL confirmation."
+      },
+      "register_config_target": {"method": "correspondences", "correspondences": []},
+      "correspondence_slots": [
+        {"slot_id": "near_left_1", "depth_band": "near", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_left_2", "depth_band": "near", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_right_1", "depth_band": "near", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "near_right_2", "depth_band": "near", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_left_1", "depth_band": "mid", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_left_2", "depth_band": "mid", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_right_1", "depth_band": "mid", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "mid_right_2", "depth_band": "mid", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_left_1", "depth_band": "far", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_left_2", "depth_band": "far", "side": "left", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_right_1", "depth_band": "far", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"},
+        {"slot_id": "far_right_2", "depth_band": "far", "side": "right", "feature_kind": "panel_corner_or_grid_intersection", "rgb_xy_px": null, "thermal_xy_px": null, "status": "missing_hitl_click"}
+      ]
+    }
+  ]
+}

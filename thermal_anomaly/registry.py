@@ -22,12 +22,11 @@ from .config import load_config, load_schema
 
 DESCRIBE_VERSION = 2
 
-# Steps whose method set is a multi-select: the schema key holds an array whose
-# `items.enum` lists every selectable method; the config value lists the ones on
-# by default (column board: column = step, checkbox = method). Other steps are a
+# Steps whose method set is user-selectable. Multi-select keys store an array in
+# config/schema; single-primary keys store a scalar enum. Other steps are a
 # single fixed pipeline (no method choice in round 1).
 METHOD_KEYS: dict[str, str] = {
-    "segment": "backends",
+    "segment": "backend",
     "score": "fuse_channels",
 }
 
@@ -36,7 +35,6 @@ METHOD_KEYS: dict[str, str] = {
 # These are never selectable via --methods; they appear after schema methods.
 _RESEARCH_STUBS: dict[str, list[str]] = {
     "score": ["anomalib_patchcore", "padim", "autoencoder", "saliency"],
-    "segment": ["sam"],
 }
 
 # JSON-Schema keywords surfaced verbatim as form constraints when present.
@@ -53,6 +51,8 @@ _CONSTRAINT_KEYS = (
 
 def _enum_values(schema: dict[str, Any]) -> list[str]:
     """Read method enums from either a direct enum or the schema's first-class refs."""
+    if "enum" in schema:
+        return list(schema["enum"])
     items = schema.get("items", {})
     if "enum" in items:
         return list(items["enum"])
@@ -62,6 +62,15 @@ def _enum_values(schema: dict[str, Any]) -> list[str]:
             defs = load_schema().get("$defs", {})
             return list(defs.get("coreScorer", {}).get("enum", []))
     return []
+
+
+def _enabled_values(value: Any) -> set[str]:
+    """Normalize a scalar method choice or multi-select list to enabled names."""
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, list):
+        return {item for item in value if isinstance(item, str)}
+    return set()
 
 
 def _leaf_param(path: str, prop: dict[str, Any], default: Any) -> dict[str, Any]:
@@ -121,7 +130,7 @@ def _step_methods(step: str, step_schema: dict[str, Any], step_config: dict[str,
     Schema methods are implemented=True; research stubs are implemented=False."""
     key = METHOD_KEYS[step]
     enum = _enum_values(step_schema["properties"][key])
-    enabled = set(step_config.get(key, []))
+    enabled = _enabled_values(step_config.get(key))
     methods = [
         {"name": name, "enabled_by_default": name in enabled, "implemented": True}
         for name in enum

@@ -1,0 +1,14 @@
+{
+  "segment": {
+    "backend": "sam_rgb",
+    "sam": {
+      "model": "checkpoints/sam3.pt",
+      "prompt_mode": "text",
+      "text_prompts": ["solar panel"],
+      "failure_policy": "skip_frame"
+    }
+  },
+  "output": {
+    "sample_count": 5
+  }
+}

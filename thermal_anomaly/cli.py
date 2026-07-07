@@ -16,6 +16,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import hashlib
+import inspect
 import json
 import sys
 import time
@@ -45,9 +46,14 @@ from .temporal import link_detections
 from .inject import SweepFrame, sensitivity_sweep
 from .preprocess import FrameDecodeError, PreprocessedFrame, preprocess_frame
 from .profiler import profile_frame
-from .register import estimate_homography, registration_overlay
+from .register import (
+    RegistrationResult,
+    estimate_homography,
+    registration_gate_artifact,
+    registration_overlay,
+)
 from .score import ScoredFrame, score_frame
-from .trace_explain import get_explainer
+from .trace_explain import get_explainer, sam_rgb_masks_artifact
 from .segment import SegmentationResult, extract_module_components, segment_frame
 
 MANIFEST_SCHEMA_VERSION = 5
@@ -109,6 +115,16 @@ class FrameTaskResult:
     quality_flagged: int
     stage_times: dict[str, float]
     variant_results: list[VariantFrameResult]
+
+
+@dataclass(frozen=True)
+class SegmentRegistrationInputs:
+    """Optional RGB/H inputs used only by the SAM-on-RGB segment backend."""
+
+    rgb_bgr: np.ndarray | None = None
+    result: RegistrationResult | None = None
+    gate: dict[str, Any] | None = None
+    warning: dict[str, Any] | None = None
 
 
 @dataclass
@@ -217,6 +233,140 @@ def _write_png(path: Path, image: np.ndarray) -> None:
         path.write_bytes(buf.tobytes())
 
 
+def _sam_rgb_active(config: dict[str, Any]) -> bool:
+    return config.get("segment", {}).get("backend") == "sam_rgb"
+
+
+def _decode_paired_rgb(frame: ThermalFrame) -> tuple[np.ndarray | None, str | None]:
+    if not frame.has_rgb or frame.rgb_path is None:
+        return None, "no paired RGB frame"
+    rgb_bgr = cv2.imdecode(np.frombuffer(frame.rgb_path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+    if rgb_bgr is None:
+        return None, f"could not decode RGB: {frame.rgb_path}"
+    return rgb_bgr, None
+
+
+def _registration_inputs_for_frame(
+    frame: ThermalFrame,
+    pre: PreprocessedFrame,
+    config: dict[str, Any],
+) -> SegmentRegistrationInputs:
+    rgb_bgr, reason = _decode_paired_rgb(frame)
+    if rgb_bgr is None:
+        return SegmentRegistrationInputs(
+            warning={"frame_id": frame.frame_id, "stage": "register", "message": reason}
+        )
+
+    thermal_u8 = _to_u8(pre.clahe, pre.valid_mask)
+    result = estimate_homography(rgb_bgr, thermal_u8, config["register"])
+    gate = registration_gate_artifact(
+        frame.frame_id,
+        result,
+        inset_margin_px=_register_gate_inset_margin_px(config),
+    )
+    return SegmentRegistrationInputs(rgb_bgr=rgb_bgr, result=result, gate=gate)
+
+
+def _segment_frame_with_optional_registration(
+    pre: PreprocessedFrame,
+    config: dict[str, Any],
+    *,
+    tracer=None,
+    registration_inputs: SegmentRegistrationInputs | None = None,
+) -> SegmentationResult:
+    """Call segment_frame while tolerating old and new SAM registration seams."""
+    kwargs: dict[str, Any] = {}
+    if tracer is not None:
+        kwargs["tracer"] = tracer
+
+    if (
+        _sam_rgb_active(config)
+        and registration_inputs
+        and registration_inputs.rgb_bgr is not None
+        and registration_inputs.result is not None
+    ):
+        sig = inspect.signature(segment_frame)
+        params = sig.parameters
+        has_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+        def maybe_add(candidates: tuple[str, ...], value: Any) -> None:
+            if has_kwargs:
+                kwargs[candidates[0]] = value
+                return
+            for name in candidates:
+                if name in params:
+                    kwargs[name] = value
+                    return
+
+        maybe_add(("rgb_bgr", "paired_rgb", "rgb_image"), registration_inputs.rgb_bgr)
+        maybe_add(("registration", "registration_result", "register_result"), registration_inputs.result)
+
+    return segment_frame(pre, config, **kwargs)
+
+
+def _write_register_gate_artifact(
+    out_dir: Path,
+    frame_id: str,
+    gate: dict[str, Any],
+) -> str:
+    path = out_dir / "register" / f"{_safe_name(frame_id)}_gate.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(gate, indent=2) + "\n", encoding="utf-8")
+    return path.relative_to(out_dir).as_posix()
+
+
+def _sam_q1_artifact_from_summary(
+    frame_id: str,
+    q1: dict[str, Any],
+    *,
+    overlay_png: str | None,
+    notes: list[str] | None = None,
+) -> dict[str, Any]:
+    distribution = q1.get("area_fraction_distribution") or {}
+    values = [float(value) for value in distribution.get("values") or []]
+    quad = q1.get("quad_plausibility") or {}
+    plausible = [bool(value) for value in quad.get("per_mask") or []]
+    if len(plausible) != len(values):
+        plausible = [True] * len(values)
+    return sam_rgb_masks_artifact(
+        frame_id=frame_id,
+        backend=q1.get("backend"),
+        prompt=q1.get("prompt"),
+        notes=notes,
+        mask_area_fractions=values,
+        quad_plausible=plausible,
+        overlay_png=overlay_png,
+    )
+
+
+def _write_sam_q1_artifact(
+    out_dir: Path,
+    frame_id: str,
+    seg: SegmentationResult,
+    *,
+    overlay_png: str | None,
+) -> tuple[str, dict[str, Any]] | None:
+    q1 = (seg.summary().get("sam_rgb_q1") if seg is not None else None)
+    if not isinstance(q1, dict):
+        return None
+    artifact = _sam_q1_artifact_from_summary(
+        frame_id,
+        q1,
+        overlay_png=overlay_png,
+        notes=seg.notes,
+    )
+    path = out_dir / "segment" / f"{_safe_name(frame_id)}_sam_rgb_masks.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(artifact, indent=2) + "\n", encoding="utf-8")
+    return path.relative_to(out_dir).as_posix(), artifact
+
+
+def _register_gate_inset_margin_px(config: dict[str, Any]) -> float | None:
+    geometry_cfg = config.get("segment", {}).get("module_geometry", {})
+    value = geometry_cfg.get("face_inset_px")
+    return float(value) if value is not None else None
+
+
 def _write_debug_artifacts(
     out_dir: Path,
     pre: PreprocessedFrame,
@@ -267,7 +417,7 @@ def _emit_register_trace(
     frame: ThermalFrame,
     pre: PreprocessedFrame,
     config: dict[str, Any],
-) -> None:
+) -> SegmentRegistrationInputs:
     """Emit the register step: estimate RGB↔thermal H and overlay warped-RGB edges
     on thermal edges (Q2 gate visual, ADR-0009). No paired RGB → a loud skip note,
     since RGB is the primary segmentation source once SAM-on-RGB lands."""
@@ -277,20 +427,38 @@ def _emit_register_trace(
     if not frame.has_rgb:
         collector.emit({**base, "description": description, "rationale": rationale,
                         "values": {"skipped": True, "reason": "no paired RGB frame"}})
-        return
+        return SegmentRegistrationInputs(
+            warning={"frame_id": frame.frame_id, "stage": "register", "message": "no paired RGB frame"}
+        )
 
-    rgb_bgr = cv2.imdecode(np.frombuffer(frame.rgb_path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+    rgb_bgr, reason = _decode_paired_rgb(frame)
     if rgb_bgr is None:
         collector.emit({**base, "description": description, "rationale": rationale,
-                        "values": {"skipped": True, "reason": f"could not decode RGB: {frame.rgb_path}"}})
-        return
+                        "values": {"skipped": True, "reason": reason}})
+        return SegmentRegistrationInputs(
+            warning={"frame_id": frame.frame_id, "stage": "register", "message": reason}
+        )
 
     thermal_u8 = _to_u8(pre.clahe, pre.valid_mask)
     reg_cfg = config["register"]
     result = estimate_homography(rgb_bgr, thermal_u8, reg_cfg)
     overlay = registration_overlay(rgb_bgr, thermal_u8, result, reg_cfg)
+    gate_artifact = registration_gate_artifact(
+        frame.frame_id,
+        result,
+        inset_margin_px=_register_gate_inset_margin_px(config),
+    )
+    gate_path = collector.out_dir / "trace_assets" / "register" / "register_homography_gate.json"
+    gate_path.parent.mkdir(parents=True, exist_ok=True)
+    gate_path.write_text(json.dumps(gate_artifact, indent=2) + "\n", encoding="utf-8")
     collector.emit({**base, "description": description, "rationale": rationale,
-                    "values": result.summary(), "artifacts": {"register_overlay_png": overlay}})
+                    "values": gate_artifact, "artifacts": {"register_overlay_png": overlay}})
+    collector.attach_artifacts(
+        "register",
+        "register_homography",
+        {"register_gate_json": gate_path.relative_to(collector.out_dir).as_posix()},
+    )
+    return SegmentRegistrationInputs(rgb_bgr=rgb_bgr, result=result, gate=gate_artifact)
 
 
 def _sample_frame_indices(total: int, sample_count: int) -> set[int]:
@@ -406,13 +574,30 @@ def _process_one_frame(
         )
     stage_times["preprocess"] = time.perf_counter() - t0
 
+    registration_inputs = SegmentRegistrationInputs()
+    if _sam_rgb_active(config):
+        registration_inputs = _registration_inputs_for_frame(frame, pre, config)
+        if registration_inputs.warning is not None:
+            warnings.append(registration_inputs.warning)
+
     t0 = time.perf_counter()
-    seg = segment_frame(pre, config)
+    seg = _segment_frame_with_optional_registration(
+        pre,
+        config,
+        registration_inputs=registration_inputs,
+    )
     stage_times["segment"] = time.perf_counter() - t0
 
     base["status"] = "ok"
     base["preprocess"] = pre.summary()
     base["segment"] = seg.summary()
+    if _sam_rgb_active(config):
+        if registration_inputs.result is not None:
+            base["register"] = registration_inputs.result.summary()
+        elif registration_inputs.warning is not None:
+            base["register"] = {"skipped": True, "reason": registration_inputs.warning["message"]}
+        if registration_inputs.gate is not None:
+            base["register_gate"] = registration_inputs.gate
 
     t0 = time.perf_counter()
     variant_results: list[VariantFrameResult] = []
@@ -423,9 +608,18 @@ def _process_one_frame(
         record = dict(base)
         record["score"] = scored.summary()
         record["_detections"] = detections
+        if _sam_rgb_active(config) and registration_inputs.gate is not None:
+            record.setdefault("artifacts", {})
+            record["artifacts"]["register_gate_json"] = _write_register_gate_artifact(
+                out_dir,
+                frame.frame_id,
+                registration_inputs.gate,
+            )
+        segment_overlay_png: str | None = None
         if index in sample_indices:
             debug_artifacts = _write_debug_artifacts(out_dir, pre, seg, detections)
-            record["artifacts"] = debug_artifacts
+            record.setdefault("artifacts", {}).update(debug_artifacts)
+            segment_overlay_png = debug_artifacts["segment_overlay_png"]
             if with_quad_prototype:
                 quad_summary = _run_quad_prototype_artifacts(
                     pre,
@@ -444,6 +638,20 @@ def _process_one_frame(
                     "rectified_component_count": len(quad_summary["rectified_components"]),
                     "summary_json": quad_summary_path.relative_to(out_dir).as_posix(),
                 }
+        if _sam_rgb_active(config):
+            q1_written = _write_sam_q1_artifact(
+                out_dir,
+                frame.frame_id,
+                seg,
+                overlay_png=segment_overlay_png,
+            )
+            if q1_written is not None:
+                q1_json, q1_artifact = q1_written
+                artifacts = record.setdefault("artifacts", {})
+                artifacts["sam_rgb_masks"] = q1_artifact
+                artifacts["sam_rgb_masks_json"] = q1_json
+                if segment_overlay_png is not None:
+                    artifacts["sam_rgb_masks_overlay_png"] = segment_overlay_png
         variant_results.append(VariantFrameResult(variant_id, record, detections))
     stage_times["score"] = time.perf_counter() - t0
 
@@ -638,6 +846,18 @@ def _emit_characterize_trace(collector, detections, scored, frame, cuts) -> None
         "Provides a standard label without asserting a verified classification (maps_to_heuristic=true).",
         {"maps_to": sorted({d.maps_to for d in detections})},
     )
+
+
+def _attach_sam_q1_mask_overlay_alias(collector: DemoTraceCollector) -> None:
+    """Expose a stable Q1 overlay artifact name when the SAM tracer supplies it."""
+    for entry in reversed(collector.entries):
+        if entry["stage"] != "segment":
+            continue
+        artifacts = entry.get("artifacts") or {}
+        rel_path = artifacts.get("sam_q1_mask_overlay") or artifacts.get("q1_mask_overlay")
+        if rel_path:
+            artifacts.setdefault("sam_q1_mask_overlay_png", rel_path)
+            return
 
 
 def _run_quad_prototype_artifacts(
@@ -865,8 +1085,15 @@ def _pipeline_demo(args: argparse.Namespace) -> int:
                 "artifacts": {},
             }
         )
-        _emit_register_trace(collector, frame, pre, variant_config)
-        seg = segment_frame(pre, variant_config, tracer=collector.emit)
+        registration_inputs = _emit_register_trace(collector, frame, pre, variant_config)
+        seg = _segment_frame_with_optional_registration(
+            pre,
+            variant_config,
+            tracer=collector.emit,
+            registration_inputs=registration_inputs,
+        )
+        if _sam_rgb_active(variant_config):
+            _attach_sam_q1_mask_overlay_alias(collector)
         scored = score_frame(pre, seg, variant_config, tracer=collector.emit)
         detections = characterize_frame(scored, seg, frame, pre.shape, variant_config)
         debug_artifacts = _write_debug_artifacts(variant.out_dir, pre, seg, detections)
@@ -1335,6 +1562,144 @@ def _compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _q1_artifact_from_frame(frame: dict[str, Any], run_dir: Path) -> dict[str, Any] | None:
+    artifacts = frame.get("artifacts") or {}
+    for key in ("sam_rgb_masks", "sam_rgb_q1"):
+        value = artifacts.get(key)
+        if isinstance(value, dict) and value.get("artifact_type") == "sam_rgb_masks":
+            return value
+    rel_json = artifacts.get("sam_rgb_masks_json")
+    if isinstance(rel_json, str):
+        path = run_dir / rel_json
+        if path.is_file():
+            value = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(value, dict) and value.get("artifact_type") == "sam_rgb_masks":
+                return value
+    q1 = (frame.get("segment") or {}).get("sam_rgb_q1")
+    if isinstance(q1, dict):
+        overlay = artifacts.get("sam_rgb_masks_overlay_png") or artifacts.get("segment_overlay_png")
+        return _sam_q1_artifact_from_summary(
+            str(frame.get("frame_id", "")),
+            q1,
+            overlay_png=overlay if isinstance(overlay, str) else None,
+            notes=(frame.get("segment") or {}).get("notes") or [],
+        )
+    return None
+
+
+def _q1_mean(values: list[float | int | None]) -> float | None:
+    numeric = [float(value) for value in values if value is not None]
+    if not numeric:
+        return None
+    return sum(numeric) / len(numeric)
+
+
+def _q1_comparison_from_manifests(
+    manifests: dict[str, tuple[Path, dict[str, Any]]],
+    runs_dir: Path,
+) -> dict[str, Any]:
+    rows: list[dict[str, Any]] = []
+    for run_name, (run_dir, manifest) in manifests.items():
+        config = manifest.get("config") or {}
+        fallback_prompt = (
+            ((config.get("segment") or {}).get("sam") or {}).get("prompt_mode")
+            or manifest.get("config_label")
+            or run_name
+        )
+        for frame in manifest.get("frames", []):
+            artifact = _q1_artifact_from_frame(frame, run_dir)
+            if artifact is None:
+                continue
+            distribution = artifact.get("area_fraction_distribution") or {}
+            quad = artifact.get("quad_plausibility") or {}
+            rows.append({
+                "run": run_name,
+                "frame_id": artifact.get("frame_id") or frame.get("frame_id"),
+                "backend": artifact.get("backend"),
+                "prompt": artifact.get("prompt") or fallback_prompt,
+                "mask_count": artifact.get("mask_count", 0),
+                "area_fraction_median": distribution.get("median"),
+                "area_fraction_spread": (
+                    None
+                    if distribution.get("min") is None or distribution.get("max") is None
+                    else float(distribution["max"]) - float(distribution["min"])
+                ),
+                "quad_pass_percent": artifact.get("percent_masks_passing_quad_plausibility"),
+                "quad_passing_count": quad.get("passing_count"),
+                "quad_total_count": quad.get("total_count"),
+                "iou_median": (artifact.get("iou_to_hand_marked_panels") or {}).get("median")
+                if artifact.get("iou_to_hand_marked_panels") else None,
+                "overlay_png": artifact.get("overlay_png"),
+                "sam_rgb_masks_json": (frame.get("artifacts") or {}).get("sam_rgb_masks_json"),
+            })
+
+    prompts = sorted({str(row["prompt"]) for row in rows})
+    summary = []
+    for prompt in prompts:
+        prompt_rows = [row for row in rows if row["prompt"] == prompt]
+        summary.append({
+            "prompt": prompt,
+            "frame_count": len({row["frame_id"] for row in prompt_rows}),
+            "record_count": len(prompt_rows),
+            "mean_mask_count": _q1_mean([row["mask_count"] for row in prompt_rows]),
+            "mean_quad_pass_percent": _q1_mean([row["quad_pass_percent"] for row in prompt_rows]),
+            "mean_area_fraction_median": _q1_mean([row["area_fraction_median"] for row in prompt_rows]),
+        })
+
+    return {
+        "created_utc": datetime.now(timezone.utc).isoformat(),
+        "runs_dir": str(runs_dir),
+        "artifact_type": "sam_rgb_q1_prompt_comparison",
+        "schema_version": 1,
+        "summary": summary,
+        "frames": sorted(rows, key=lambda row: (str(row["frame_id"]), str(row["prompt"]))),
+    }
+
+
+def _compare_q1(args: argparse.Namespace) -> int:
+    """Compare normalized SAM-on-RGB Q1 artifacts from per-prompt run dirs."""
+    runs_dir = Path(args.runs)
+    if not runs_dir.is_dir():
+        raise NotADirectoryError(f"not a directory: {runs_dir}")
+
+    manifest_paths = sorted(runs_dir.glob("*/run.json"))
+    if not manifest_paths and (runs_dir / "run.json").exists():
+        manifest_paths = [runs_dir / "run.json"]
+    if not manifest_paths:
+        print(f"error: no run.json found under {runs_dir}", file=sys.stderr)
+        return 1
+
+    manifests: dict[str, tuple[Path, dict[str, Any]]] = {}
+    for path in manifest_paths:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        run_name = str(manifest.get("config_label") or manifest.get("variant_id") or path.parent.name)
+        if run_name in manifests:
+            run_name = path.parent.name
+        manifests[run_name] = (path.parent, manifest)
+
+    comparison = _q1_comparison_from_manifests(manifests, runs_dir)
+    out_dir = Path(args.out) if args.out else runs_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    comp_path = out_dir / "q1-comparison.json"
+    comp_path.write_text(json.dumps(comparison, indent=2) + "\n", encoding="utf-8")
+    html_path = report.write_q1_comparison_html(comparison, out_dir)
+
+    print(f"Q1 comparison: {len(comparison['summary'])} prompt(s), {len(comparison['frames'])} frame record(s)")
+    for row in comparison["summary"]:
+        mean_masks = row["mean_mask_count"]
+        mean_quad = row["mean_quad_pass_percent"]
+        mean_masks_text = f"{mean_masks:.2f}" if mean_masks is not None else "n/a"
+        mean_quad_text = f"{mean_quad:.1f}" if mean_quad is not None else "n/a"
+        print(
+            f"  {row['prompt']}: {row['frame_count']} frame(s), "
+            f"mean masks {mean_masks_text}, "
+            f"mean quad pass {mean_quad_text}"
+        )
+    print(f"\n  q1-comparison.json: {comp_path}")
+    print(f"  Q1 comparison HTML: {html_path}")
+    return 0
+
+
 def _inject(args: argparse.Namespace) -> int:
     """Synthetic anomaly injection sweep (evaluation-strategy.md Pillar 2).
 
@@ -1580,6 +1945,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output dir for comparison.json + HTML (default: same as --runs).",
     )
     cmp.set_defaults(func=_compare)
+
+    q1 = sub.add_parser(
+        "compare-q1",
+        help="Compare normalized SAM-on-RGB Q1 prompt runs.",
+    )
+    q1.add_argument(
+        "--runs", required=True, type=Path,
+        help="Directory containing per-prompt run dirs (each with run.json), or one run output dir.",
+    )
+    q1.add_argument(
+        "--out", type=Path, default=None,
+        help="Output dir for q1-comparison.json + HTML (default: same as --runs).",
+    )
+    q1.set_defaults(func=_compare_q1)
 
     inj = sub.add_parser(
         "inject",

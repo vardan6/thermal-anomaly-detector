@@ -3,7 +3,7 @@ name = "thermal-anomaly-detector"
 version = "0.1.0"
 description = "Detect hot, on-cell thermal anomalies on solar panels from a non-radiometric image corpus."
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy>=1.26",
     "scipy>=1.11",
@@ -33,6 +33,14 @@ gpu = [
     "ultralytics==8.4.85",
     "clip @ git+https://github.com/ultralytics/CLIP.git@16be45c7062240d445cce764f2afd9454a91ef7e",
 ]
+
+[tool.uv]
+# The repo lives on /mnt/c for the shared Windows/WSL workflow. Copy mode avoids
+# hardlink/clone edge cases on drvfs, and single-threaded installs avoid partial
+# wheel extraction failures during large packages such as numpy.
+python-preference = "only-managed"
+link-mode = "copy"
+concurrent-installs = 1
 
 [build-system]
 requires = ["hatchling"]

@@ -14,6 +14,7 @@ from thermal_anomaly.report import (
     write_html_report,
     write_outputs,
 )
+from thermal_anomaly.trace_explain import sam_rgb_masks_artifact
 
 
 def _detection(det_id: str, bucket: str, score: float) -> dict:
@@ -192,6 +193,74 @@ def test_write_html_report_renders_scope_filter_and_scope_rows(tmp_path):
     assert 'id="scope-filter"' in html
     assert 'data-location-scope="panel_only"' in html
     assert 'data-location-scope="outside_panel_scope"' in html
+
+
+def test_write_html_report_describes_sam_rgb_q1_artifact(tmp_path):
+    manifest = _manifest()
+    manifest["frames"][0]["artifacts"]["sam_rgb_masks"] = sam_rgb_masks_artifact(
+        frame_id="t/0001",
+        backend="sam3",
+        prompt="photovoltaic module",
+        notes=["synthetic artifact"],
+        mask_area_fractions=[0.08, 0.11, 0.13],
+        quad_plausible=[True, True, False],
+        overlay_png="segment/t__0001_sam_rgb_masks.png",
+    )
+    manifest["frames"][0]["artifacts"].pop("detection_overlay_png")
+    manifest["frames"][0]["artifacts"].pop("segment_overlay_png")
+
+    path = write_html_report(manifest, tmp_path, "report.html")
+    html = path.read_text(encoding="utf-8")
+
+    assert "segment/t__0001_sam_rgb_masks.png" in html
+    assert "SAM RGB Q1" in html
+    assert "3 mask(s)" in html
+    assert "quad pass" in html
+    assert "IoU null" in html
+    assert "sam3" in html
+    assert "photovoltaic module" in html
+
+
+def test_write_q1_comparison_html_renders_prompt_summary(tmp_path):
+    from thermal_anomaly.report import write_q1_comparison_html
+
+    comparison = {
+        "created_utc": "2026-07-03T00:00:00+00:00",
+        "runs_dir": str(tmp_path / "runs"),
+        "summary": [
+            {
+                "prompt": "solar panel",
+                "frame_count": 5,
+                "record_count": 5,
+                "mean_mask_count": 2.4,
+                "mean_quad_pass_percent": 95.0,
+                "mean_area_fraction_median": 0.12,
+            }
+        ],
+        "frames": [
+            {
+                "run": "solar-panel",
+                "frame_id": "t/0001",
+                "prompt": "solar panel",
+                "backend": "checkpoints/sam3.pt",
+                "mask_count": 2,
+                "area_fraction_median": 0.12,
+                "area_fraction_spread": 0.02,
+                "quad_pass_percent": 100.0,
+                "overlay_png": "segment/t__0001_modules.png",
+                "sam_rgb_masks_json": "segment/t__0001_sam_rgb_masks.json",
+            }
+        ],
+    }
+
+    path = write_q1_comparison_html(comparison, tmp_path)
+    html = path.read_text(encoding="utf-8")
+
+    assert "SAM RGB Q1 Prompt Comparison" in html
+    assert "solar panel" in html
+    assert "q1-comparison.json" in html
+    assert "solar-panel/segment/t__0001_modules.png" in html
+    assert "solar-panel/segment/t__0001_sam_rgb_masks.json" in html
 
 
 def test_write_anomaly_review_html_renders_full_browse_page(tmp_path):

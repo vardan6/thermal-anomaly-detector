@@ -12,6 +12,7 @@ from thermal_anomaly.cli import DemoTraceCollector, main
 from thermal_anomaly.trace_explain import (
     get_explainer,
     registered_step_ids,
+    sam_rgb_masks_artifact,
 )
 
 # Steps that emit a trace entry but intentionally carry no explainer (the bare
@@ -22,11 +23,11 @@ BARE_STEPS = frozenset({"preprocess_frame"})
 # Channels registered + reachable but not exercised by a default demo run
 # (opt-in via score.fuse_channels / a built bank). Listed so the dead-key check
 # does not flag them as unreachable.
-OPT_IN_STEPS = frozenset({"channel_cell_grid", "channel_patchcore"})
+OPT_IN_STEPS = frozenset({"channel_cell_grid", "channel_patchcore", "sam_rgb_masks"})
 
 
 def _emitted_step_ids(tmp_path):
-    thermal = tmp_path / "frame.png"
+    thermal = tmp_path / f"{tmp_path.name}.png"
     image = np.full((64, 80), 35, dtype=np.uint8)
     image[20:40, 28:52] = 150
     image[28:34, 36:44] = 240
@@ -74,6 +75,27 @@ def test_index_only_explainer_has_empty_tables():
     assert fields["deep_dive"] is None
     assert fields["impl"] == []
     assert fields["params"] == []
+
+
+def test_sam_rgb_masks_artifact_shape_without_hand_marked_iou():
+    artifact = sam_rgb_masks_artifact(
+        frame_id="frame-001",
+        backend="sam3",
+        prompt="solar panel",
+        notes="synthetic Q1 gate",
+        mask_area_fractions=[0.10, 0.20, 0.05],
+        quad_plausible=[True, False, True],
+    )
+
+    assert artifact["artifact_type"] == "sam_rgb_masks"
+    assert artifact["schema_version"] == 1
+    assert artifact["mask_count"] == 3
+    assert artifact["area_fraction_distribution"]["values"] == [0.05, 0.10, 0.20]
+    assert artifact["area_fraction_distribution"]["median"] == 0.10
+    assert artifact["percent_masks_passing_quad_plausibility"] == (2 / 3) * 100.0
+    assert artifact["quad_plausibility"]["passing_count"] == 2
+    assert artifact["iou_to_hand_marked_panels"] is None
+    assert artifact["notes"] == ["synthetic Q1 gate"]
 
 
 def test_collector_merges_registered_explainer(tmp_path):
@@ -140,6 +162,42 @@ def test_template_renders_entry_explainer(tmp_path):
     assert "OR-fuses the backend masks" in html
     assert "Code path" in html
     assert "Parameters &amp; fixed setup" in html
+
+
+def test_template_renders_sam_rgb_masks_artifact_record(tmp_path):
+    artifact = sam_rgb_masks_artifact(
+        frame_id="frame",
+        backend="sam2.1",
+        prompt="image-exemplar",
+        notes=["no hand labels"],
+        mask_area_fractions=[0.12, 0.18],
+        quad_plausible=[True, True],
+        overlay_png="trace_assets/segment/sam_rgb_overlay.png",
+    )
+    demo = _demo_with_trace([
+        {
+            "stage": "segment",
+            "step_id": "sam_rgb_masks",
+            "name": "SAM RGB masks",
+            "description": "d",
+            "rationale": "r",
+            "values": {},
+            "artifacts": {"sam_rgb_masks": artifact},
+            **get_explainer("sam_rgb_masks").entry_fields(),
+        }
+    ])
+
+    path = report.write_demo_html(demo, tmp_path, "pipeline-demo.html", "trace.json")
+    html = path.read_text(encoding="utf-8")
+
+    assert "SAM RGB masks" in html
+    assert "sam2.1" in html
+    assert "image-exemplar" in html
+    assert "quad pass" in html
+    assert "hand IoU" in html
+    assert ">null<" in html
+    assert "trace_assets/segment/sam_rgb_overlay.png" in html
+    assert '"artifact_type": "sam_rgb_masks"' in html
 
 
 def test_template_omits_explainer_for_bare_step(tmp_path):

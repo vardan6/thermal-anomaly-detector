@@ -1,12 +1,10 @@
 # User Guide — Thermal Anomaly Detector
 
-> **⚠️ Mid-redesign (ADR-0009).** This guide documents the current classical CLI,
-> whose **segmentation does not solve the task** on the real corpus (see the README
-> banner). The panel-finding path is being replaced by **SAM-on-RGB + RGB↔thermal
-> homography**; the research-platform commands (`compare`, `inject`, `bakeoff`,
-> `patchcore-build`, `anomalib-*`, `--describe`) are **legacy/parked** and slated for
-> cleanup. Treat everything below as the legacy operator reference until the redesign
-> lands. Current plan: `roadmap.md`, `activeContext.md`, ADR-0009.
+> **⚠️ Mid-redesign (ADR-0009/ADR-0010).** The SAM-on-RGB backend and registration
+> guard exist, but the default operator path remains gated by Q2/Q1 validation.
+> Classical segmentation does not solve the real corpus; treat classical run
+> instructions as legacy/no-GPU reference until the roadmap validation slices pass.
+> Current plan: `roadmap.md`, `activeContext.md`, ADR-0009, ADR-0010.
 
 Detect hot, on-cell thermal anomalies in solar panel imagery from a directory
 of 8-bit thermal PNGs, with paired RGB. The tool produces detection
@@ -35,7 +33,7 @@ overlays, a per-detection CSV/JSON, and a self-contained HTML report.
 
 ## 1. Installation
 
-Requires Python 3.10+ and [uv](https://github.com/astral-sh/uv).
+Requires Python 3.12 and [uv](https://github.com/astral-sh/uv).
 
 ```bash
 git clone <repo>
@@ -200,7 +198,9 @@ downstream analysis. One row per detection.
 panel area. `location_scope: outside_panel_scope` means segmentation degraded
 and the detector fell back to full-frame context, so the hit is not safely
 restricted to panel area. These degraded detections also carry
-`low_confidence_taxonomy: true`.
+`low_confidence_taxonomy: true`. Under ADR-0009 this full-frame fallback only
+occurs on the classical path with `segment.classical_fallback_allowed = true`;
+the primary `sam_rgb` path skips/flags such frames instead.
 
 ### `report.html` — static HTML report
 
@@ -256,6 +256,25 @@ thermal-anomaly compare --runs DIR [--out DIR]
 
   --runs DIR   Directory holding per-variant subdirs (each with run.json)
   --out  DIR   Output dir for comparison.json + comparison.html
+               (default: same as --runs)
+```
+
+### `thermal-anomaly compare-q1`
+
+Compare normalized SAM-on-RGB **Q1** prompt runs. Point it at a directory of
+per-prompt run dirs (each with a `run.json` carrying the normalized Q1 mask
+artifact) — e.g. `"solar panel"` vs `"photovoltaic module"` vs image-exemplar —
+and it aggregates mask count, area-fraction distribution, quad-plausibility pass
+rate, and optional hand-label IoU into `q1-comparison.json` + HTML. This is the
+objective ranking surface for the Q1 SAM-isolation gate (ADR-0009); it does not
+itself decide Q1.
+
+```
+thermal-anomaly compare-q1 --runs DIR [--out DIR]
+
+  --runs DIR   Directory of per-prompt run dirs (each with run.json),
+               or a single run output dir
+  --out  DIR   Output dir for q1-comparison.json + HTML
                (default: same as --runs)
 ```
 
@@ -482,6 +501,57 @@ uv run thermal-anomaly run --input input/site-A \
 
 ### Important parameters
 
+**Segmentation backend** (`segment.backend`, default `classical_thermal`)
+
+The primary redesign switch (ADR-0009). One backend is selected, not an OR-fused
+list.
+
+| Value | Behavior |
+|-------|----------|
+| `classical_thermal` | (default) thermal-only classical segmenters (intensity-band + geometric) with the ADR-0008 quad geometry. Clone-and-run, no GPU/checkpoint. The explicit **no-GPU fallback**, not the target path. |
+| `sam_rgb` | SAM on the paired RGB image → per-module masks → frame/border stripped → warped into thermal via the RGB→thermal homography (`register`). Requires a GPU checkpoint and a paired RGB image. The **primary target path**. |
+
+Under `sam_rgb`, a frame with **zero accepted panel instances** (missing RGB,
+failed/non-converged registration, SAM unavailable, or all masks rejected) is a
+**loud skip/flag** with no scoring candidates — it is never scored full-frame.
+The only way to keep the old full-frame degraded behavior is to opt in
+explicitly:
+
+```json
+{ "segment": { "classical_fallback_allowed": true } }
+```
+
+**SAM options** (`segment.sam.*`, used when `backend = "sam_rgb"`)
+
+```json
+{
+  "segment": {
+    "backend": "sam_rgb",
+    "sam": {
+      "model": "checkpoints/sam2_b.pt",
+      "device": "cuda",
+      "prompt_mode": "box_exemplar",
+      "text_prompts": ["solar panel", "photovoltaic module"],
+      "confidence_threshold": 0.25,
+      "min_mask_area_frac": 0.001,
+      "max_mask_area_frac": 0.25,
+      "failure_policy": "skip_frame"
+    }
+  }
+}
+```
+
+**Registration** (`register.*`)
+
+Bridges RGB→thermal so an RGB-space mask can be warped into thermal pixels. Only
+consumed when `segment.backend = "sam_rgb"`; classical runs skip it. `method` is
+`ecc_edges` (cross-modal edge alignment, seeded by scale) or `correspondences`
+(hand-clicked RGB↔thermal panel-face pairs). A non-converged estimate returns a
+flagged scale-only `H` that mask transfer **refuses** — it never warps on a bad
+`H`. The per-frame Q2 gate JSON (reprojection error, depth-band stratification,
+residual vectors, timing status, inset-margin comparison) is written under the
+run output for review.
+
 **Polarity** (`preprocess.polarity`)
 
 | Value | Use when |
@@ -571,6 +641,9 @@ configurations:
 | `presets/zscore-only.json` | Single-channel z-score — fastest, fewest false positives |
 | `presets/zscore-plus-otsu.json` | Fuse z-score + Otsu — higher recall, noisier |
 | `presets/clahe-signal.json` | Drive all channels off the CLAHE layer instead of faithful signal |
+| `presets/sam-q1-solar-panel.json` | SAM-on-RGB with the `"solar panel"` text prompt (Q1 prompt A/B) |
+| `presets/sam-q1-photovoltaic-module.json` | SAM-on-RGB with the `"photovoltaic module"` text prompt (Q1 prompt A/B) |
+| `presets/sam-q1-image-exemplar.json` | SAM-on-RGB image-exemplar prompt mode (Q1 prompt A/B) |
 
 Use a preset with `--config`:
 
@@ -988,13 +1061,21 @@ dir containing `run.json`.
 - Run `compare` with `--methods zscore,white_tophat,otsu` and check which
   channel is responsible.
 
-**Segmentation degraded on most frames**
+**Segmentation degraded / skipped on most frames**
 
-Degraded mode fires when the panel segmenter's confidence is below
-`segment.min_confidence` (default 0.3). Detections in degraded frames carry
-`low_confidence_taxonomy: true` and use absolute frame-area buckets instead of
-module-relative ones. You can lower the confidence threshold to be more
-permissive:
+Behavior depends on the backend (ADR-0009):
+
+- `segment.backend = "sam_rgb"` (primary path): a frame with zero accepted panel
+  instances is a **loud skip/flag** with no scoring candidates — never full-frame
+  scored. If most frames skip, inspect the register Q2 gate JSON and the
+  normalized Q1 mask artifact via `pipeline-demo` rather than loosening a
+  threshold. Full-frame fallback happens only if you set
+  `segment.classical_fallback_allowed = true`.
+- `segment.backend = "classical_thermal"` (fallback): degraded mode fires when
+  the classical segmenter's confidence is below `segment.min_confidence`
+  (default 0.3). Such detections carry `low_confidence_taxonomy: true` and use
+  absolute frame-area buckets instead of module-relative ones. On this path you
+  can lower the threshold to be more permissive:
 
 ```json
 { "segment": { "min_confidence": 0.15 } }

@@ -110,14 +110,19 @@
     },
     "register": {
       "type": "object",
-      "description": "RGB↔thermal homography estimation (design §1 register, ADR-0009). Bridges the paired sensors so an RGB-space SAM mask can be warped into thermal pixel space; the riskiest new component (Q2 gate). Optional block — absent configs skip registration.",
+      "description": "RGB↔thermal homography estimation (design §1 register, ADR-0009/ADR-0010). Bridges the paired sensors so an RGB-space SAM mask can be warped into thermal pixel space; the riskiest new component (Q2 gate). Optional block — absent configs skip registration.",
       "additionalProperties": false,
-      "required": ["method", "edge", "ecc", "correspondences"],
+      "required": ["method", "min_edge_overlap", "edge", "ecc", "correspondences"],
       "properties": {
         "method": {
           "type": "string",
           "enum": ["ecc_edges", "correspondences"],
           "description": "'ecc_edges' auto-aligns cross-modal edge maps via ECC. 'correspondences' fits H directly from hand-supplied RGB↔thermal point pairs (reliable once a human has clicked panel corners)."
+        },
+        "min_edge_overlap": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Minimum normalized edge correlation required for an ECC estimate to be marked converged. Low-overlap estimates still emit H/overlay for review, but mask-transfer consumers must reject them."
         },
         "edge": {
           "type": "object",
@@ -152,21 +157,24 @@
     },
     "segment": {
       "type": "object",
-      "description": "Classical PanelSegmenter with degraded full-frame fallback (design §1, ADR-0002).",
+      "description": "Panel segmentation configuration. The selected backend is a single primary path, not an OR-fused list. The SAM-on-RGB backend is implemented but still gated by Q2/Q1 validation before becoming the default.",
       "additionalProperties": false,
-      "required": ["backends", "min_confidence", "module_aspect_max", "module_geometry", "intensity_band", "geometric"],
+      "required": ["backend", "classical_fallback_allowed", "min_confidence", "module_aspect_max", "module_geometry", "intensity_band", "geometric", "sam"],
       "properties": {
-        "backends": {
-          "type": "array",
-          "description": "Ordered classical backends OR-fused into the panel mask.",
-          "items": {"type": "string", "enum": ["intensity_band", "geometric"]},
-          "minItems": 1
+        "backend": {
+          "type": "string",
+          "enum": ["sam_rgb", "classical_thermal"],
+          "description": "Single primary segmenter backend. 'sam_rgb' is the ADR-0009 target path and must not be OR-fused with classical masks; 'classical_thermal' is the retained explicit no-GPU/debug fallback."
+        },
+        "classical_fallback_allowed": {
+          "type": "boolean",
+          "description": "Explicit opt-in for the old classical thermal fallback path. Keep false for the SAM primary path so failed classical masks cannot re-admit background through OR-fusion."
         },
         "min_confidence": {
           "type": "number",
           "minimum": 0,
           "maximum": 1,
-          "description": "Panel-coverage confidence below which the frame drops to degraded full-frame mode."
+          "description": "Legacy classical panel-coverage confidence threshold retained for the explicit no-GPU/debug fallback path."
         },
         "module_aspect_max": {
           "type": "number",
@@ -219,6 +227,58 @@
             "canny_low": {"type": "integer", "minimum": 0, "description": "Canny lower hysteresis threshold."},
             "canny_high": {"type": "integer", "minimum": 0, "description": "Canny upper hysteresis threshold."},
             "morph_kernel": {"type": "integer", "minimum": 1, "description": "Morphology kernel size (px)."}
+          }
+        },
+        "sam": {
+          "type": "object",
+          "description": "SAM-on-RGB backend configuration (ADR-0009). The backend segments paired RGB frames and transfers accepted masks into thermal space through the registration guard.",
+          "additionalProperties": false,
+          "required": ["model", "device", "prompt_mode", "text_prompts", "confidence_threshold", "min_mask_area_frac", "max_mask_area_frac", "failure_policy"],
+          "properties": {
+            "model": {
+              "type": "string",
+              "pattern": "^checkpoints/[^/]+\\.pt$",
+              "description": "SAM checkpoint path under checkpoints/ with a .pt suffix, e.g. checkpoints/sam2_b.pt or checkpoints/sam3.pt."
+            },
+            "device": {
+              "type": "string",
+              "enum": ["cuda", "cpu", "auto"],
+              "description": "Inference device requested by the SAM backend. 'auto' lets the backend choose CUDA when available."
+            },
+            "prompt_mode": {
+              "type": "string",
+              "enum": ["box_exemplar", "point_exemplar", "text", "auto_masks"],
+              "description": "Prompt strategy for mask generation. Text prompts are intended for SAM 3; SAM 2.x uses visual prompts or automatic masks."
+            },
+            "text_prompts": {
+              "type": "array",
+              "description": "Candidate text concepts for SAM 3 prompt A/B. Ignored by non-text prompt modes.",
+              "items": {"type": "string", "minLength": 1},
+              "minItems": 0
+            },
+            "confidence_threshold": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Minimum backend confidence for an accepted SAM mask."
+            },
+            "min_mask_area_frac": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Minimum SAM mask area as a fraction of the RGB frame."
+            },
+            "max_mask_area_frac": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Maximum SAM mask area as a fraction of the RGB frame."
+            },
+            "failure_policy": {
+              "type": "string",
+              "enum": ["skip_frame", "classical_fallback"],
+              "description": "Policy when SAM cannot produce accepted masks. 'skip_frame' is the ADR-0009 primary behavior; 'classical_fallback' is explicit no-GPU/debug fallback."
+            }
           }
         }
       }
